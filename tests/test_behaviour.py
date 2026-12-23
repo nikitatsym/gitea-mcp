@@ -18,6 +18,8 @@ from conftest import ADMIN_USER, TESTS_DIR, AgentSimulator
 from mcp.server.mcpserver.exceptions import ToolError
 from spec import CODEGEN
 
+from gitea_mcp import waits
+
 pytestmark = pytest.mark.integration
 
 REPO = "behaviour-repo"
@@ -172,7 +174,16 @@ def test_a_deadline_is_set_by_write_and_deleted_by_delete_only(agent: AgentSimul
 
 
 @pytest.mark.usefixtures("repo")
-def test_lists_are_whole_or_one_page(agent: AgentSimulator) -> None:
+def test_a_list_is_whole_or_one_page(agent: AgentSimulator) -> None:
+    def logins(**params: Any) -> list[str]:
+        return [u["login"] for u in agent.op("gitea_admin_read", "AdminSearchUsers", **params)]
+
+    assert {ADMIN_USER, USER} <= set(logins(limit=1))
+    assert len(logins(limit=1, page=1)) == 1
+
+
+@pytest.mark.usefixtures("repo")
+def test_issues_come_in_pages(agent: AgentSimulator) -> None:
     label = agent.call("create_repo_label", **TARGET, name="paged", color="#00ff00")
     created = [
         agent.call(
@@ -186,10 +197,12 @@ def test_lists_are_whole_or_one_page(agent: AgentSimulator) -> None:
         return [issue["number"] for issue in issues]
 
     newest_first = created[::-1]
-    # Gitea serves at most 50 items a page, whatever `limit` asks for.
-    assert numbers() == numbers(limit=100) == newest_first
+    assert numbers() == newest_first[:20]
+    assert numbers(page=3) == newest_first[40:]
+    assert numbers(page=4) == []
     assert numbers(page=2, limit=10) == newest_first[10:20]
-    assert len(numbers(page=1, limit=100)) == 50
+    # Gitea serves at most 50 items a page, whatever `limit` asks for.
+    assert numbers(limit=100) == newest_first[:50]
 
 
 @pytest.mark.usefixtures("repo")
@@ -240,6 +253,7 @@ def test_ci_is_awaited_by_the_pushed_commit_and_by_the_run(agent: AgentSimulator
     while not (runs := agent.op("gitea_read", "GetWorkflowRuns", **TARGET, head_sha=pushed)):
         assert time.monotonic() < deadline, "the push started no run"
         time.sleep(0.2)
+    assert agent.op("gitea_read", "GetWorkflowRuns", **TARGET, page=2) == []
     # No runner is registered, so a cancelled run is the only one that ends.
     agent.call("cancel_workflow_run", **TARGET, run_id=runs[0]["id"])
 
@@ -254,4 +268,19 @@ def test_ci_is_awaited_by_the_pushed_commit_and_by_the_run(agent: AgentSimulator
     assert by_run == by_commit
     with pytest.raises(ToolError, match="API 404 GET .*/git/commits/"):
         agent.op("gitea_read", "WorkflowRunsWait", **TARGET, head_sha="0" * 40)
+
+
+@pytest.mark.usefixtures("repo")
+def test_a_commit_without_ci_is_not_awaited(agent: AgentSimulator, monkeypatch) -> None:
+    monkeypatch.setattr(waits, "_START_LIMIT", 6.0)
+    pushed = agent.op(
+        "gitea_write", "RepoCreateFile",
+        **TARGET, filepath="no-ci.txt", content="x", new_branch="no-ci",
+        message="No CI [skip ci]",
+    )["commit"]["sha"]
+
+    answer = agent.op("gitea_read", "WorkflowRunsWait", **TARGET, head_sha=pushed)
+
+    assert (answer["finished"], answer["result"]) == (True, [])
+    assert answer["hint"].startswith("No workflow has started on this commit")
 

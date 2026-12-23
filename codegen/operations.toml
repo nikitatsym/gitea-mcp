@@ -8,6 +8,7 @@
 #   fixed     inputs the server always sends, as JSON
 #   extra     inputs the server handles itself, for a hook in hooks.py
 #   response  "text" for a file that the spec declares as bytes
+#   page_size return one page of this size by default, for a list too long to return whole
 
 [AdminCreateUser]
 group = "gitea_admin_write"
@@ -33,6 +34,7 @@ group = "gitea_admin_read"
 
 [GetWorkflowRuns]
 group = "gitea_read"
+page_size = 20
 extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
 
 [IssueDeleteIssueDeadline]
@@ -48,6 +50,7 @@ doc = "Set the deadline of an issue. Only the date counts, the time of day is ig
 [IssueListIssues]
 group = "gitea_read"
 doc = "List a repository's issues and pull requests."
+page_size = 20
 extra.brief = { type = "bool", default = true, doc = "false returns full issues; a brief one has the text of the <brief> tag of its body." }
 
 [RepoChangeFiles]

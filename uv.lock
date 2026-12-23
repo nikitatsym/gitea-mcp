@@ -266,7 +266,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx2", specifier = ">=2.10" },
-    { name = "mcp-plinth", specifier = ">=0.1.0" },
+    { name = "mcp-plinth", specifier = ">=0.1.1" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-settings", specifier = ">=2.0" },
 ]
@@ -470,7 +470,7 @@ wheels = [
 
 [[package]]
 name = "mcp-plinth"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -478,9 +478,9 @@ dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4b/61/f46142d298d1e1dafe832a629cdc1d770dcd423d9705ea76a56e82f6cb24/mcp_plinth-0.1.0.tar.gz", hash = "sha256:54bc823641ecafafd34d7dbf413c3ef0821b23aedb11382219783559f30744a5", size = 12935, upload-time = "2026-12-23T10:01:17.508Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/42/7c/7792d893a7b52f100102ccd2e9381d353246dc554762f02884e4e5c19890/mcp_plinth-0.1.1.tar.gz", hash = "sha256:db67df3ffd96ffa710d0fdc56b4bcfdac12f9b703fcedd36391dc4af144d7a6d", size = 14067, upload-time = "2026-12-23T12:33:59.313Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/66/8d/859001695a778385bdf763dfdabd966c81e61fc17c7af6c6a1c33e3adc56/mcp_plinth-0.1.0-py3-none-any.whl", hash = "sha256:738d06fda1de082583b10df6edf52f902cd9c6a6f48ff096123f79da327f3e9f", size = 16214, upload-time = "2026-12-23T10:01:16.507Z" },
+    { url = "https://files.pythonhosted.org/packages/22/5d/06ae1da96f8bd315401c2069c9f4ebd8e582188b1b39615d6ae364c40085/mcp_plinth-0.1.1-py3-none-any.whl", hash = "sha256:cfd24d54b72f2479499e5c15e8860ab168e583a4ecd23d4949a39cb254f2ecea", size = 17421, upload-time = "2026-12-23T12:33:58.046Z" },
 ]
 
 [[package]]

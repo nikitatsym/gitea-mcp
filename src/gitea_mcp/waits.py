@@ -1,5 +1,7 @@
 """Waiting for CI."""
 
+import math
+import time
 from typing import Annotated, Any
 
 from mcp_plinth import UNSET, Unset, wait_until_done
@@ -11,6 +13,9 @@ from .prepare import slim_job, slim_workflow_run
 # "waiting" is a run held for approval: only a person or another call moves it on. A run blocked
 # by another one is "pending" and goes on by itself.
 _ENDED = frozenset({"completed", "waiting"})
+
+# Seconds. A push creates its runs at once, even if no runner is free to take them.
+_START_LIMIT = 60.0
 
 
 @server.op(gitea_read)
@@ -34,21 +39,38 @@ async def workflow_runs_wait(
     """Wait up to 9 minutes for CI to end, by run or by commit; pass one of the two.
 
     `result` lists the runs, `enrichment` has their jobs and the logs of the failed jobs. If
-    `finished` is false, call again with the same parameters; an empty `result` then means that
-    the commit has started no workflow so far. A run with the status `waiting` also ends the wait:
-    it is held until ApproveWorkflowRun."""
+    `finished` is false, call again with the same parameters. A commit that starts no workflow
+    within a minute ends the wait with an empty `result`. A run with the status `waiting` also
+    ends it: the run is held until ApproveWorkflowRun."""
     if (run_id is UNSET) == (head_sha is UNSET):
         raise ValueError("pass either run_id or head_sha")
     client = get_client()
     base = f"/repos/{owner}/{repo}"
+    empty_since = math.inf
 
     def poll() -> list[dict[str, Any]]:
+        nonlocal empty_since
         if run_id is not UNSET:
             return [slim_workflow_run(client.get(f"{base}/actions/runs/{run_id}"))]
         runs = client.paginate(f"{base}/actions/runs", {"head_sha": head_sha}, "workflow_runs")
-        if not runs:
+        if not runs and empty_since == math.inf:
             client.get(f"{base}/git/commits/{head_sha}")  # an unknown commit is an error, not a wait
+            empty_since = time.monotonic()
         return [slim_workflow_run(run) for run in runs]
+
+    def nothing_started(runs: list[dict[str, Any]] | None) -> bool:
+        return runs == [] and time.monotonic() - empty_since >= _START_LIMIT
+
+    def done(runs: list[dict[str, Any]]) -> bool:
+        return nothing_started(runs) or (runs != [] and all(r["status"] in _ENDED for r in runs))
+
+    def hint(runs: list[dict[str, Any]] | None) -> str | None:
+        if not nothing_started(runs):
+            return None
+        return (
+            f"No workflow has started on this commit in {_START_LIMIT:g} s: there is no CI result, "
+            "and waiting longer will not bring one. The repository may have no CI for such a push."
+        )
 
     def add_jobs(runs: list[dict[str, Any]], extras: dict[str, Any]) -> None:
         jobs = extras["jobs"] = []
@@ -64,6 +86,7 @@ async def workflow_runs_wait(
 
     return await wait_until_done(
         poll=poll,
-        done=lambda runs: bool(runs) and all(run["status"] in _ENDED for run in runs),
+        done=done,
         enrich=add_jobs,
+        hint=hint,
     )

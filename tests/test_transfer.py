@@ -110,7 +110,7 @@ def test_values_reach_their_places(operation: str, mode: str) -> None:
     if mode == "full":
         params |= {name: extra["default"] for name, extra in row.get("extra", {}).items()}
     if is_paged(endpoint) and "page" not in params:
-        query = {"limit": ["50"], "page": ["1"]}
+        query = {"limit": [str(row.get("page_size", 50))], "page": ["1"]}
 
     request = _call(operation, params)
 

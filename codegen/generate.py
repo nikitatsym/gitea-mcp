@@ -60,10 +60,14 @@ _USED |= {"x-nullable", "x-encoding"}
 # Says nothing about the value; uniqueItems stands only on strings, where it means nothing.
 _IGNORED = {"name", "in", "required", "x-go-name", "x-go-enum-desc", "example", "uniqueItems"}
 
-_ROW_KEYS = {"group", "endpoint", "doc", "closed", "fixed", "extra", "response"}
+_ROW_KEYS = {"group", "endpoint", "doc", "closed", "fixed", "extra", "response", "page_size"}
 _AMENDMENT_KEYS = {"required", "nullable", "encoding", "doc", "reason"}
 
 _PAGE_DOCS = {"page": "Page number, from 1. Omit it to get all pages.", "limit": "Page size."}
+_ONE_PAGE_DOCS = {
+    "page": "Page number, from 1. To get the rest, ask for the next pages until one is empty.",
+    "limit": "Page size; Gitea caps it, by default at 50.",
+}
 
 
 class Refused(Exception):
@@ -171,6 +175,9 @@ class Generator:
         inputs, has_body = self._inputs(name, endpoint)
         closed, fixed = dict(row.get("closed", {})), dict(row.get("fixed", {}))
         paged, items = self._paging(name, endpoint, {i["wire"] for i in inputs})
+        page_size = row.get("page_size")
+        if page_size and not paged:
+            raise Refused(f"{name}: `page_size`, but the endpoint does not serve pages")
 
         fields: list[dict[str, Any]] = []
         wires: list[dict[str, Any]] = []
@@ -186,7 +193,9 @@ class Generator:
                 wires.append(target | {"fixed": json.loads(fixed.pop(wire))})
                 continue
             if paged and wire in _PAGE_DOCS:
-                field["doc"] = _PAGE_DOCS[wire]
+                field["doc"] = (_ONE_PAGE_DOCS if page_size else _PAGE_DOCS)[wire]
+                if page_size:
+                    field["default"] = 1 if wire == "page" else page_size
             fields.append(field)
             wires.append({"name": field["name"]} | target | entry["how"])
         if left := closed.keys() | fixed.keys():
@@ -206,7 +215,7 @@ class Generator:
         binding["response"] = self._response(name, endpoint, row.get("response"))
         if has_body:
             binding["body"] = "json"
-        if paged:
+        if paged and not page_size:
             binding["paged"] = True
         if items:
             binding["items"] = items

@@ -144,8 +144,8 @@
     {"name": "actor", "type": "string", "doc": "triggered by user."},
     {"name": "head_sha", "type": "string", "doc": "triggering sha of the workflow run."},
     {"name": "exclude_pull_requests", "type": "bool", "doc": "if true, the `pull_requests` field on each returned run is emptied."},
-    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
-    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. To get the rest, ask for the next pages until one is empty.", "default": 1},
+    {"name": "limit", "type": "int", "doc": "Page size; Gitea caps it, by default at 50.", "default": 20},
     {"name": "brief", "type": "bool", "default": true, "doc": "false returns full run objects."}
    ]
   },
@@ -184,8 +184,8 @@
     {"name": "created_by", "type": "string", "doc": "Only show items which were created by the given user."},
     {"name": "assigned_by", "type": "string", "doc": "Only show items for which the given user is assigned."},
     {"name": "mentioned_by", "type": "string", "doc": "Only show items in which the given user was mentioned."},
-    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
-    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. To get the rest, ask for the next pages until one is empty.", "default": 1},
+    {"name": "limit", "type": "int", "doc": "Page size; Gitea caps it, by default at 50.", "default": 20},
     {"name": "brief", "type": "bool", "default": true, "doc": "false returns full issues; a brief one has the text of the <brief> tag of its body."}
    ]
   },

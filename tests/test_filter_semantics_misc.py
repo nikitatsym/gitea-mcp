@@ -18,7 +18,6 @@ import gzip
 import hashlib
 import io
 import json
-import os
 import tarfile
 import time
 import urllib.parse
@@ -28,7 +27,7 @@ from functools import partial
 
 import httpx2
 import pytest
-from conftest import ADMIN_USER, AgentSimulator
+from conftest import ADMIN_USER, TEST_GITEA, AgentSimulator
 
 pytestmark = pytest.mark.integration
 
@@ -66,7 +65,7 @@ def _api_post_as(token: str, path: str, payload: dict) -> dict:
     happen over raw HTTP — same precedent as conftest.upload_generic_package.
     """
     r = httpx2.post(
-        f"{os.environ['GITEA_URL']}/api/v1{path}",
+        f"{TEST_GITEA['GITEA_URL']}/api/v1{path}",
         headers={"Authorization": f"token {token}"},
         json=payload,
         timeout=30.0,
@@ -82,7 +81,7 @@ def _upload_generic_package_as(token: str, owner: str, name: str) -> None:
     `list_packages` is what's under test here.
     """
     r = httpx2.put(
-        f"{os.environ['GITEA_URL']}/api/packages/{owner}/generic/"
+        f"{TEST_GITEA['GITEA_URL']}/api/packages/{owner}/generic/"
         f"{name}/{PACKAGE_VERSION}/payload.txt",
         headers={"Authorization": f"token {token}"},
         content=b"fsem-misc payload",
@@ -122,7 +121,7 @@ def _upload_npm_package_as(token: str, owner: str, name: str) -> None:
     tarball = _npm_tarball(name)
     digest = base64.b64encode(hashlib.sha512(tarball).digest()).decode()
     r = httpx2.put(
-        f"{os.environ['GITEA_URL']}/api/packages/{owner}/npm/"
+        f"{TEST_GITEA['GITEA_URL']}/api/packages/{owner}/npm/"
         f"{urllib.parse.quote(name, safe='')}",
         headers={"Authorization": f"token {token}"},
         json={

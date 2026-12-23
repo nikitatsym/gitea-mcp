@@ -10,7 +10,6 @@ releases the held job into the queue, where it stays.
 from __future__ import annotations
 
 import base64
-import os
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -18,7 +17,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import ADMIN_USER, AgentSimulator
+from conftest import ADMIN_USER, TEST_GITEA, AgentSimulator
 
 pytestmark = pytest.mark.integration
 
@@ -43,7 +42,7 @@ def _ok(agent: AgentSimulator, op: str, **params: Any) -> None:
 def _post_as(token: str, path: str, payload: dict) -> dict:
     """POST as the forker: the MCP client is bound to the admin's token."""
     r = httpx2.post(
-        f"{os.environ['GITEA_URL']}/api/v1{path}",
+        f"{TEST_GITEA['GITEA_URL']}/api/v1{path}",
         headers={"Authorization": f"token {token}"},
         json=payload,
         timeout=30.0,

@@ -51,6 +51,31 @@ def test_a_list_with_a_page_is_that_page_only() -> None:
     assert gitea.queries == [{"page": "2", "limit": "3"}]
 
 
+@pytest.mark.parametrize(
+    ("operation", "items"), [("IssueListIssues", None), ("GetWorkflowRuns", "workflow_runs")]
+)
+def test_a_list_that_may_be_long_comes_in_pages_of_20(operation, items) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        size, page = (int(request.url.params[name]) for name in ("limit", "page"))
+        found = [{"id": i} for i in range(45)][(page - 1) * size : page * size]
+        headers = {"X-Total-Count": "45"}
+        return httpx2.Response(200, json={items: found} if items else found, headers=headers)
+
+    def ids(**params: Any) -> list[int]:
+        found = agent.op("gitea_read", operation, **REPO, brief=False, **params)
+        return [item["id"] for item in found]
+
+    with agent_session(mock_client(handler)) as agent:
+        assert ids() == list(range(20))
+        assert ids(page=2) == list(range(20, 40))
+        assert ids(page=4) == []
+        assert ids(limit=30) == list(range(30))
+        text = agent.text("gitea_read", "help", search=operation)
+
+    assert "page?: int=1, limit?: int=20" in text
+    assert "To get the rest, ask for the next pages until one is empty." in text
+
+
 def _failure(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str:
     result = agent.outcome(group, operation, **params)
     assert result.is_error

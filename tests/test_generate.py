@@ -13,7 +13,7 @@ import pytest
 from conftest import mock_client
 
 from gitea_mcp import operations
-from gitea_mcp.core import gitea_write, server
+from gitea_mcp.core import gitea_write, groups
 
 SPEC: dict[str, Any] = {
     "paths": {
@@ -117,6 +117,7 @@ def test_an_amendment_must_change_something_for_a_reason(amendment, message) -> 
         ({"group": "gitea_reed"}, "unknown group"),
         ({"group": "gitea_write", "closed": {"gone": "r"}}, r"no such inputs .*\['gone'\]"),
         ({"group": "gitea_write", "closed": {"id": "r"}}, "a required input cannot be closed"),
+        ({"group": "gitea_write", "page_size": 20}, "the endpoint does not serve pages"),
     ],
 )
 def test_a_row_that_does_not_fit_the_spec_is_refused(row, message) -> None:
@@ -128,4 +129,4 @@ def test_a_hook_of_an_unknown_operation_stops_the_server(monkeypatch) -> None:
     monkeypatch.setitem(operations.AFTER, "RepoSerch", [])
 
     with pytest.raises(RuntimeError, match=r"hooks of unknown operations: \['RepoSerch'\]"):
-        operations.load({group.name: group for group in server._groups.values()})
+        operations.load(groups)

@@ -12,7 +12,7 @@ checks the operations against every endpoint of that release's Swagger spec.
 - Branches, tags, commits, and status checks
 - Actions / CI workflows and artifacts; job logs come back as text, one job or a whole run at a time
 - Projects (boards): columns and issue placement for repository, organization and user projects
-- **Waiting for CI** - `WorkflowRunsWait` holds one call until the runs of a commit, or one run, end (up to 9 minutes, then call it again), and returns the jobs and the log tails of the failed ones
+- **Waiting for CI** - `WorkflowRunsWait` holds one call until the runs of a commit, or one run, end (up to 9 minutes, then call it again), and returns the jobs and the log tails of the failed ones; for a commit that starts no run within a minute it says so
 - Organizations, teams, and user management
 - Webhooks, deploy keys, notifications, wiki, packages
 - Admin endpoints for instance-level operations
@@ -91,6 +91,7 @@ Params are validated strictly: unknown keys, wrong types (`"5"` is not `5`) and
 missing required fields fail the call with field-level detail.
 
 A list operation with `page` and `limit` returns every page, or only the given `page`.
+`IssueListIssues` and `GetWorkflowRuns` always return one page, by default the first 20 items.
 
 ## Creating a Gitea API Token
 
@@ -157,8 +158,9 @@ GITEA_ADMIN_PASSWORD=testadmin1234
 ```
 
 Integration tests use `@pytest.mark.integration` and are deselected by `npm test`.
-Selecting them requires `GITEA_URL` + `GITEA_TOKEN`; missing configuration fails
-the run rather than silently skipping it.
+They create and delete data, so they take the address and the token only from
+`tests/.env` and ignore `GITEA_URL` and `GITEA_TOKEN` in the environment. Without
+the file the run fails rather than silently skipping them.
 
 ## License
 

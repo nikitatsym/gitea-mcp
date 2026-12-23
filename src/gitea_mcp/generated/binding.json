@@ -148,7 +148,6 @@
    "method": "GET",
    "path": "/repos/{owner}/{repo}/actions/runs",
    "response": "json",
-   "paged": true,
    "items": "workflow_runs",
    "inputs": [
     {"name": "owner", "in": "path", "wire": "owner"},
@@ -191,7 +190,6 @@
    "method": "GET",
    "path": "/repos/{owner}/{repo}/issues",
    "response": "json",
-   "paged": true,
    "inputs": [
     {"name": "owner", "in": "path", "wire": "owner"},
     {"name": "repo", "in": "path", "wire": "repo"},

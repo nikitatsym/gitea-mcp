@@ -61,7 +61,7 @@ from gitea_mcp.server import server
 # The operations of tools.py by function name.
 _OPS = {
     operation.run.__name__: operation
-    for operation in (*server._operations.values(), *server._root.values())
+    for operation in server.operations
     if operation.run.__module__ == tools.__name__
 }
 

@@ -17,7 +17,7 @@ REPO = "/api/v1/repos/me/proj"
 
 @pytest.fixture(autouse=True)
 def _no_pauses(monkeypatch) -> None:
-    quick = functools.partial(waits.wait_until_done, interval=0)
+    quick = functools.partial(waits.wait_until_done, interval=0, limit=5)
     monkeypatch.setattr(waits, "wait_until_done", quick)
 
 
@@ -86,7 +86,19 @@ def test_a_commit_is_awaited_until_its_runs_appear_and_all_of_them_end() -> None
 
     assert answer["finished"] is True
     assert [r["id"] for r in answer["result"]] == [7, 8]
+    assert "hint" not in answer
     assert paths.count("/actions/runs") == 3
+
+
+def test_a_commit_that_starts_nothing_ends_the_wait_and_the_answer_says_so(monkeypatch) -> None:
+    monkeypatch.setattr(waits, "_START_LIMIT", 0.2)
+    script = {"/actions/runs": [_runs()], f"/git/commits/{SHA}": [{"sha": SHA}]}
+
+    answer, paths = _wait(script, head_sha=SHA)
+
+    assert (answer["finished"], answer["result"]) == (True, [])
+    assert answer["hint"].startswith("No workflow has started on this commit in 0.2 s")
+    assert paths.count("/actions/runs") > 1
 
 
 def test_a_commit_that_gitea_does_not_have_is_an_error_at_once() -> None:

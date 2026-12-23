@@ -31,6 +31,8 @@ from gitea_mcp import GiteaClient, Settings
 from gitea_mcp.config import set_allow_public
 from gitea_mcp.server import server
 
+OPERATIONS = {operation.name: operation for operation in server.operations}
+
 TESTS_DIR = Path(__file__).parent
 ENV_FILE = TESTS_DIR / ".env"
 
@@ -40,35 +42,28 @@ ADMIN_USER = "testadmin"
 ADMIN_PASS = "testadmin1234"
 
 
-def _load_env_file() -> None:
-    """Load GITEA_URL / GITEA_TOKEN / GITEA_ADMIN_* from tests/.env.
-
-    Called at collect-time so a selected integration suite picks up the
-    bootstrap env. `os.environ.setdefault` — explicit env vars win.
-    """
+def _read_env_file() -> dict[str, str]:
     if not ENV_FILE.exists():
-        return
-    for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip())
+        return {}
+    lines = ENV_FILE.read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
 
-_load_env_file()
+# The tests create and delete data, and the environment may name a live server. So only the file
+# says where they go, and the server's own client, which reads the environment, finds nothing.
+TEST_GITEA = _read_env_file()
+for _name in [name for name in os.environ if name.lower() in Settings.model_fields]:
+    del os.environ[_name]
 
 
 @pytest.hookimpl(trylast=True)  # after pytest's own -m deselection prunes items
 def pytest_collection_modifyitems(config, items):
     # Selected integration tests with no instance must fail, not skip to false green.
     selected = [it for it in items if it.get_closest_marker("integration")]
-    missing = [n for n in ("GITEA_URL", "GITEA_TOKEN") if not os.environ.get(n)]
+    missing = [n for n in ("GITEA_URL", "GITEA_TOKEN") if not TEST_GITEA.get(n)]
     if selected and missing:
         raise pytest.UsageError(
-            f"{len(selected)} integration test(s) selected but {missing} not set. "
+            f"{len(selected)} integration test(s) selected but {missing} not set in {ENV_FILE}. "
             "Run `npm run gitea:up` first."
         )
 
@@ -79,26 +74,17 @@ def pytest_collection_modifyitems(config, items):
 class AgentSimulator:
     """Calls operations through an MCP session, as an agent does. A failed call raises ToolError."""
 
-    def __init__(self, portal: BlockingPortal, session: Session, client: GiteaClient) -> None:
+    def __init__(self, portal: BlockingPortal, session: Session) -> None:
         self._portal = portal
         self._session = session
-        self._client = client
-
-    def _send(self, method: Callable[..., Any], *args: Any) -> Any:
-        # The server sees the caller's context, not the one `connect` bound the client in.
-        token = server.client_var.set(self._client)
-        try:
-            return self._portal.call(method, *args)
-        finally:
-            server.client_var.reset(token)
 
     def outcome(self, group: str, operation: str, /, **params: Any) -> CallToolResult:
         """The answer as it is, a failed one too."""
         arguments = {"operation": operation, "params": params}
-        return self._send(self._session.client.call_tool, group, arguments)
+        return self._portal.call(self._session.client.call_tool, group, arguments)
 
     def text(self, group: str, operation: str, /, **params: Any) -> str:
-        return self._send(self._session.call, group, operation, params)
+        return self._portal.call(self._session.call, group, operation, params)
 
     def op(self, group: str, operation: str, /, **params: Any) -> Any:
         """The parsed result of an operation, called in the group that the test expects."""
@@ -110,9 +96,9 @@ class AgentSimulator:
         return json.loads(text) if text.startswith(("{", "[")) else text
 
     def call_raw(self, name: str, /, **params: Any) -> str:
-        operation = server._operations.get("".join(part.capitalize() for part in name.split("_")))
+        operation = OPERATIONS.get("".join(part.capitalize() for part in name.split("_")))
         if operation is None:
-            return self._send(self._session.tool, name, params)
+            return self._portal.call(self._session.tool, name, params)
         return self.text(operation.group.name, operation.name, **params)
 
 
@@ -123,7 +109,7 @@ def agent_session(client: GiteaClient) -> Iterator[AgentSimulator]:
         start_blocking_portal() as portal,
         portal.wrap_async_context_manager(connect(server, client)) as session,
     ):
-        yield AgentSimulator(portal, session, client)
+        yield AgentSimulator(portal, session)
 
 
 def mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> GiteaClient:
@@ -244,9 +230,9 @@ def upload_generic_package(
     is provisioning done over raw HTTP — the package ops are what's under test.
     """
     r = httpx2.put(
-        f"{os.environ['GITEA_URL']}/api/packages/{ADMIN_USER}/generic/"
+        f"{TEST_GITEA['GITEA_URL']}/api/packages/{ADMIN_USER}/generic/"
         f"{name}/{version}/{filename}",
-        headers={"Authorization": f"token {os.environ['GITEA_TOKEN']}"},
+        headers={"Authorization": f"token {TEST_GITEA['GITEA_TOKEN']}"},
         content=content,
         timeout=30.0,
     )
@@ -268,27 +254,16 @@ def plant_bare_repo(owner: str, name: str) -> None:
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
-def _require_env(*names: str) -> dict[str, str]:
-    """Read integration configuration provisioned by scripts/bootstrap.py."""
-    missing = [n for n in names if not os.environ.get(n)]
-    if missing:
-        pytest.skip(
-            f"Integration test requires env vars {missing}. "
-            f"Run `npm run gitea:up` to start Gitea and write tests/.env."
-        )
-    return {n: os.environ[n] for n in names}
-
-
 @pytest.fixture(scope="session")
 def gitea_instance() -> str:
-    """URL of the running Gitea instance. Skips the test if env isn't set."""
-    return _require_env("GITEA_URL")["GITEA_URL"]
+    """URL of the running Gitea instance."""
+    return TEST_GITEA["GITEA_URL"]
 
 
 @pytest.fixture(scope="session")
-def gitea_token(gitea_instance: str) -> str:
-    """API token for the test instance. Skips the test if env isn't set."""
-    return _require_env("GITEA_TOKEN")["GITEA_TOKEN"]
+def gitea_token() -> str:
+    """API token for the test instance."""
+    return TEST_GITEA["GITEA_TOKEN"]
 
 
 @pytest.fixture(scope="session")
