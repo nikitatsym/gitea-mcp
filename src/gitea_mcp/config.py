@@ -1,7 +1,3 @@
-"""Centralized configuration via pydantic-settings."""
-
-from __future__ import annotations
-
 from pydantic_settings import BaseSettings
 
 
@@ -10,17 +6,8 @@ class Settings(BaseSettings):
     gitea_token: str = ""
 
 
-_settings: Settings | None = None
-
-# Not an env var — only controllable via --allow-public CLI flag.
+# Not an environment variable: only the --allow-public flag controls it.
 _allow_public: bool = False
-
-
-def get_settings() -> Settings:
-    global _settings
-    if _settings is None:
-        _settings = Settings()
-    return _settings
 
 
 def allow_public() -> bool:
@@ -30,4 +17,3 @@ def allow_public() -> bool:
 def set_allow_public(value: bool) -> None:
     global _allow_public
     _allow_public = value
-

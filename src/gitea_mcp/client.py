@@ -1,24 +1,18 @@
-from __future__ import annotations
-
 import logging
 import time
+from collections.abc import Mapping
+from typing import Any
 
-import httpx
+import httpx2
+from mcp_plinth import APIError
 
-from .config import Settings, get_settings
+from .config import Settings
 
-_DEFAULT_LIMIT = 50
+_PAGE_SIZE = 50
 
 _log = logging.getLogger("gitea_mcp.client")
 
-
-class GiteaError(Exception):
-    def __init__(self, status: int, method: str, path: str, body):
-        self.status = status
-        self.method = method
-        self.path = path
-        self.body = body
-        super().__init__(f"Gitea API {status} {method} {path}: {body}")
+Params = Mapping[str, Any] | list[tuple[str, Any]]
 
 
 class ResponseTooLarge(ValueError):
@@ -29,20 +23,12 @@ class ResponseTooLarge(ValueError):
 
 
 class GiteaClient:
-    def __init__(
-        self,
-        base_url: str | None = None,
-        token: str | None = None,
-        transport: httpx.BaseTransport | None = None,
-        *,
-        settings: Settings | None = None,
-    ):
-        s = settings or get_settings()
-        self._base = (base_url or s.gitea_url).rstrip("/")
-        self._token = token or s.gitea_token
-        self._http = httpx.Client(
-            base_url=f"{self._base}/api/v1",
-            headers={"Authorization": f"token {self._token}"},
+    def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None):
+        self.base_url = settings.gitea_url.rstrip("/")
+        self.token = settings.gitea_token
+        self._http = httpx2.Client(
+            base_url=f"{self.base_url}/api/v1",
+            headers={"Authorization": f"token {self.token}"},
             timeout=30.0,
             transport=transport,
         )
@@ -54,13 +40,11 @@ class GiteaClient:
         cannot resolve, so this catches a bad token without requiring a token
         scope the rest of the session may not need.
         """
-        if not self._base or not self._token:
+        if not self.base_url or not self.token:
             raise ValueError("GITEA_URL and GITEA_TOKEN must be set")
         return self.get("/version")
 
-    # ── low-level ────────────────────────────────────────────
-
-    def _request(self, method: str, path: str, *, stream: bool = False, **kwargs) -> httpx.Response:
+    def request(self, method: str, path: str, *, stream: bool = False, **kwargs) -> httpx2.Response:
         """Send one request; with `stream` the body is left unread and the caller closes the response."""
         start = time.perf_counter()
         if stream:
@@ -78,59 +62,32 @@ class GiteaClient:
         _log.log(level, "%s %s %d %dms", method, path, status, duration_ms)
         if status >= 400:
             r.read()
-            try:
-                body = r.json()
-            except ValueError:
-                # no-report: parse fallback for a non-JSON error body; the HTTP error raises below
-                body = r.text
-            raise GiteaError(status, method, path, body)
+            raise APIError(status, method, path, r.text)
         return r
 
-    def _bytes_capped(self, method: str, path: str, max_bytes: int) -> bytes:
-        r = self._request(method, path, stream=True)
-        chunks: list[bytes] = []
-        size = 0
-        try:
-            for chunk in r.iter_bytes():
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ResponseTooLarge(method, path, max_bytes)
-                chunks.append(chunk)
-        finally:
-            r.close()
-        return b"".join(chunks)
+    def paginate(self, path: str, params: Params | None = None, items: str | None = None) -> list:
+        """Every page of a list; `items` names the field that holds the list, if there is one."""
+        query = httpx2.QueryParams(params)
+        if "limit" not in query:
+            query = query.set("limit", _PAGE_SIZE)
+        result: list = []
+        page = 1
+        while True:
+            r = self.request("GET", path, params=query.set("page", page))
+            batch = r.json()
+            if items:
+                batch = batch[items]
+            if not batch:
+                return result
+            result += batch
+            # A short page is not a sign of the end: the server caps `limit` by its own setting.
+            if len(result) >= int(r.headers.get("x-total-count", len(result) + 1)):
+                return result
+            page += 1
 
     def _json(self, method: str, path: str, **kwargs):
-        r = self._request(method, path, **kwargs)
-        if r.status_code == 204 or not r.content:
-            return None
-        return r.json()
-
-    def _text(self, method: str, path: str, **kwargs) -> str:
-        r = self._request(method, path, **kwargs)
-        return r.text
-
-    def _bytes(self, method: str, path: str, **kwargs) -> bytes:
-        r = self._request(method, path, **kwargs)
-        return r.content
-
-    def _paginate(self, path: str, params: dict | None = None, limit: int = _DEFAULT_LIMIT) -> list:
-        params = dict(params or {})
-        params["limit"] = limit
-        page = 1
-        result = []
-        while True:
-            params["page"] = page
-            data = self._json("GET", path, params=params)
-            if not data:
-                break
-            result.extend(data)
-            if len(data) < limit:
-                break
-            page += 1
-        return result
-
-    # ── convenience HTTP verbs ───────────────────────────────
+        r = self.request(method, path, **kwargs)
+        return r.json() if r.content else None
 
     def get(self, path: str, params: dict | None = None):
         return self._json("GET", path, params=params)
@@ -148,41 +105,49 @@ class GiteaClient:
         return self._json("DELETE", path, params=params)
 
     def get_text(self, path: str, params: dict | None = None) -> str:
-        return self._text("GET", path, params=params)
+        return self.request("GET", path, params=params).text
 
     def get_bytes(self, path: str, params: dict | None = None) -> bytes:
         """Raw response body, for endpoints that produce binary (media files)."""
-        return self._bytes("GET", path, params=params)
+        return self.request("GET", path, params=params).content
 
     def get_bytes_capped(self, path: str, *, max_bytes: int) -> bytes:
         """Raw response body, read in chunks; ResponseTooLarge once it passes `max_bytes`."""
-        return self._bytes_capped("GET", path, max_bytes)
+        r = self.request("GET", path, stream=True)
+        chunks: list[bytes] = []
+        size = 0
+        try:
+            for chunk in r.iter_bytes():
+                size += len(chunk)
+                if size > max_bytes:
+                    raise ResponseTooLarge("GET", path, max_bytes)
+                chunks.append(chunk)
+        finally:
+            r.close()
+        return b"".join(chunks)
 
     def download(self, path: str, params: dict | None = None) -> bytes:
         """GET a file the API serves via redirect, returning the bytes it lands on.
 
-        Redirects are off everywhere else on purpose: httpx strips the
+        Redirects are off everywhere else on purpose: httpx2 strips the
         Authorization header on a cross-origin hop, so a silently
         unauthenticated retry would look like an empty result. The endpoints
         that need this hand out a short-lived signed URL whose signature IS the
         credential, which is why dropping the header there is correct.
         """
-        return self._bytes("GET", path, params=params, follow_redirects=True)
+        return self.request("GET", path, params=params, follow_redirects=True).content
 
     def post_text(self, path: str, content: str, content_type: str) -> str:
         """POST a raw (non-JSON) request body; used by the markdown/markup renderers."""
-        return self._text(
+        return self.request(
             "POST", path, content=content.encode(), headers={"Content-Type": content_type}
-        )
+        ).text
 
     def upload(self, path: str, field: str, filename: str, data: bytes, params: dict | None = None):
         """POST one `multipart/form-data` file part.
 
         Gitea's attachment endpoints take the file under a fixed field name
         (`attachment`) and read the display name from a query param, not from
-        the part. httpx sets the multipart Content-Type and boundary itself.
+        the part. httpx2 sets the multipart Content-Type and boundary itself.
         """
         return self._json("POST", path, files={field: (filename, data)}, params=params)
-
-    def paginate(self, path: str, params: dict | None = None) -> list:
-        return self._paginate(path, params)

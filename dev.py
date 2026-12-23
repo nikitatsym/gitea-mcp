@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gitea-mcp dev script: lint / test / e2e / check (dev-script spec).
+"""gitea-mcp dev script: lint / test / e2e / check / generate / spec (dev-script spec).
 
 One entry point for the same checks locally and in CI; `check` = lint +
 test and is what the pre-commit hook and CI run. e2e boots the dockerized
@@ -67,6 +67,20 @@ def test() -> int:
     )
 
 
+def generate() -> int:
+    return _run(["uv", "run", "python", "codegen/generate.py"])
+
+
+def spec() -> int:
+    """Copy the spec of the image in tests/docker-compose.yml and generate from it."""
+    code = _gitea_up()
+    if code:
+        return code
+    copy = str(_ROOT / "codegen" / "swagger.v1.json")
+    code = _run(["curl", "-qfsS", "http://localhost:3000/swagger.v1.json", "-o", copy])
+    return code or generate()
+
+
 def install_hook() -> int:
     """Point git at the repo's tracked pre-commit hook. Idempotent."""
     if (_ROOT / ".githooks" / "pre-commit").exists():
@@ -100,7 +114,15 @@ def check() -> int:
     return _aggregate([lint(), test()])
 
 
-_COMMANDS = {"lint": lint, "test": test, "e2e": e2e, "check": check, "hook": install_hook}
+_COMMANDS = {
+    "lint": lint,
+    "test": test,
+    "e2e": e2e,
+    "check": check,
+    "generate": generate,
+    "spec": spec,
+    "hook": install_hook,
+}
 
 
 def main(argv: list[str] | None = None) -> int:

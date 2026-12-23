@@ -11,23 +11,25 @@ pytest_collection_modifyitems), never skip silently into a false green.
 
 from __future__ import annotations
 
-import asyncio
-import inspect
 import json
 import os
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
-from mcp.types import TextContent
+from anyio.from_thread import BlockingPortal, start_blocking_portal
+from mcp.types import CallToolResult
+from mcp_plinth.testing import Session, connect
 
-import gitea_mcp.tools as _tools
+from gitea_mcp import GiteaClient, Settings
 from gitea_mcp.config import set_allow_public
-from gitea_mcp.server import _all_grouped, _to_pascal, mcp
+from gitea_mcp.server import server
 
 TESTS_DIR = Path(__file__).parent
 ENV_FILE = TESTS_DIR / ".env"
@@ -75,61 +77,59 @@ def pytest_collection_modifyitems(config, items):
 
 
 class AgentSimulator:
-    """Simulates an MCP agent calling tools by name.
+    """Calls operations through an MCP session, as an agent does. A failed call raises ToolError."""
 
-    Mirrors how an LLM agent interacts with MCP — call tools by name with kwargs,
-    receive JSON results. Maintains a call log for debugging and introspection.
+    def __init__(self, portal: BlockingPortal, session: Session, client: GiteaClient) -> None:
+        self._portal = portal
+        self._session = session
+        self._client = client
 
-    Usage:
-        result = agent.call("create_repo", name="test-repo", private=False)
-        repos = agent.call("list_issues", owner="testadmin", repo="test-repo")
-    """
+    def _send(self, method: Callable[..., Any], *args: Any) -> Any:
+        # The server sees the caller's context, not the one `connect` bound the client in.
+        token = server.client_var.set(self._client)
+        try:
+            return self._portal.call(method, *args)
+        finally:
+            server.client_var.reset(token)
 
-    def __init__(self):
-        self.call_log: list[dict] = []
-        self._tools: dict[str, Any] = {}
-        # Build tool lookup once
-        for tool in mcp._tool_manager._tools.values():
-            self._tools[tool.name] = tool.fn
+    def outcome(self, group: str, operation: str, /, **params: Any) -> CallToolResult:
+        """The answer as it is, a failed one too."""
+        arguments = {"operation": operation, "params": params}
+        return self._send(self._session.client.call_tool, group, arguments)
 
-    def call(self, tool_name: str, **kwargs) -> Any:
-        """Call an MCP tool by name and return its result."""
-        return self.call_raw(tool_name, **kwargs)
+    def text(self, group: str, operation: str, /, **params: Any) -> str:
+        return self._send(self._session.call, group, operation, params)
 
-    def call_raw(self, tool_name: str, **kwargs) -> Any:
-        """Call an MCP tool while preserving raw text endpoints.
+    def op(self, group: str, operation: str, /, **params: Any) -> Any:
+        """The parsed result of an operation, called in the group that the test expects."""
+        return json.loads(self.text(group, operation, **params))
 
-        Converts snake_case to the PascalCase operation and dispatches via
-        the right meta-tool group (or a ROOT tool directly).
-        """
-        pascal = _to_pascal(tool_name)
-        if pascal in _all_grouped:
-            fn = self._tools[_all_grouped[pascal]]
-            result = fn(operation=pascal, params=kwargs)
-        else:
-            fn = self._tools.get(tool_name)
-            if fn is None:
-                raise ValueError(
-                    f"Unknown tool: {tool_name}. "
-                    f"Available: {sorted(self._tools.keys())}"
-                )
-            result = fn(**kwargs)
-        if inspect.iscoroutine(result):
-            result = asyncio.run(result)  # meta-tools are async; tests call sync
-        if isinstance(result, TextContent):
-            result = json.loads(result.text)
-        self.call_log.append({"tool": tool_name, "kwargs": kwargs, "result": result})
-        return result
+    def call(self, name: str, /, **params: Any) -> Any:
+        """An operation by its name in snake_case, in whatever group it is."""
+        text = self.call_raw(name, **params)
+        return json.loads(text) if text.startswith(("{", "[")) else text
 
-    def print_call_log(self):
-        """Print all tool calls and their results for debugging."""
-        for entry in self.call_log:
-            print(f"call: {entry['tool']}({entry['kwargs']})")
-            result = entry["result"]
-            if len(str(result)) > 200:
-                print(f"  => {str(result)[:200]}...")
-            else:
-                print(f"  => {result}")
+    def call_raw(self, name: str, /, **params: Any) -> str:
+        operation = server._operations.get("".join(part.capitalize() for part in name.split("_")))
+        if operation is None:
+            return self._send(self._session.tool, name, params)
+        return self.text(operation.group.name, operation.name, **params)
+
+
+@contextmanager
+def agent_session(client: GiteaClient) -> Iterator[AgentSimulator]:
+    """An agent whose session lives in a background event loop, so that tests stay synchronous."""
+    with (
+        start_blocking_portal() as portal,
+        portal.wrap_async_context_manager(connect(server, client)) as session,
+    ):
+        yield AgentSimulator(portal, session, client)
+
+
+def mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> GiteaClient:
+    """A client whose requests go to `handler` instead of the network."""
+    settings = Settings(gitea_url="https://gitea.example.com", gitea_token="test-token")
+    return GiteaClient(settings=settings, transport=httpx2.MockTransport(handler))
 
 
 # ── Test helpers ──────────────────────────────────────────────────────────────
@@ -221,7 +221,7 @@ def wait_for_workflow_run(
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        runs = agent.call("list_workflow_runs", owner=owner, repo=repo)
+        runs = agent.op("gitea_read", "GetWorkflowRuns", owner=owner, repo=repo)
         if runs:
             return runs[0]
         time.sleep(interval)
@@ -243,7 +243,7 @@ def upload_generic_package(
     Gitea's upload endpoint lives outside /api/v1 and has no MCP tool, so this
     is provisioning done over raw HTTP — the package ops are what's under test.
     """
-    r = httpx.put(
+    r = httpx2.put(
         f"{os.environ['GITEA_URL']}/api/packages/{ADMIN_USER}/generic/"
         f"{name}/{version}/{filename}",
         headers={"Authorization": f"token {os.environ['GITEA_TOKEN']}"},
@@ -293,27 +293,20 @@ def gitea_token(gitea_instance: str) -> str:
 
 @pytest.fixture(scope="session")
 def configure_env(gitea_instance: str, gitea_token: str):
-    """Set process env so GiteaClient picks up the right URL/token,
-    enable public-repo creation for the test session, and reset the cached
-    client so subsequent calls use the fresh settings.
-
-    Public-repo creation is enabled only for the integration fixture; production
-    keeps its private-by-default safeguard.
+    """Enable public-repo creation for the integration tests; production keeps
+    its private-by-default safeguard.
     """
-    os.environ["GITEA_URL"] = gitea_instance
-    os.environ["GITEA_TOKEN"] = gitea_token
-
     set_allow_public(True)
-    _tools._client = None
     yield
-    _tools._client = None
     set_allow_public(False)
 
 
 @pytest.fixture(scope="session")
-def agent(configure_env) -> AgentSimulator:
+def agent(configure_env, gitea_instance: str, gitea_token: str) -> Iterator[AgentSimulator]:
     """Return an AgentSimulator connected to the test Gitea instance."""
-    return AgentSimulator()
+    settings = Settings(gitea_url=gitea_instance, gitea_token=gitea_token)
+    with agent_session(GiteaClient(settings=settings)) as session:
+        yield session
 
 
 @pytest.fixture

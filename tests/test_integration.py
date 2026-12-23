@@ -8,6 +8,7 @@ The test simulates a realistic agent workflow:
 11. Admin operations → 12. Cleanup
 """
 
+import base64
 import time
 from contextlib import ExitStack, contextmanager
 
@@ -18,6 +19,7 @@ from conftest import (
     wait_for_pr_mergeable,
     wait_for_workflow_run,
 )
+from mcp.server.mcpserver.exceptions import ToolError
 
 pytestmark = pytest.mark.integration
 
@@ -25,25 +27,15 @@ ADMIN_USER = "testadmin"
 
 
 @contextmanager
-def gitea_error(agent, status: int):
-    """Assert the wrapped call reports this Gitea status as tool-visible error data.
+def gitea_error(status: int):
+    """Assert the wrapped call fails with this Gitea status.
 
     Used where the op cannot succeed in the test environment (no runner, no
-    signing key, nothing orphaned to adopt): what gets pinned is that the
-    failure surfaces at all, with the status the API gave it. Tools report API
-    failures as `{"error": ...}` result data, so the check reads the recorded
-    result.
-
-    The message body is deliberately not asserted: Gitea's prose is not this
-    package's contract.
+    signing key, nothing orphaned to adopt). The message body is deliberately
+    not asserted: Gitea's prose is not this package's contract.
     """
-    before = len(agent.call_log)
-    yield
-    made = agent.call_log[before:]
-    assert made, "no tool call was recorded inside the gitea_error block"
-    result = made[-1]["result"]
-    error = result.get("error", "") if isinstance(result, dict) else ""
-    assert f"Gitea API {status} " in error, f"expected {status}, got: {error!r}"
+    with pytest.raises(ToolError, match=f"API {status} "):
+        yield
 
 
 def _ok(agent, op: str, **params) -> None:
@@ -56,10 +48,7 @@ def _remove_planted(agent, name: str) -> None:
     if f"{ADMIN_USER}/{name}" in agent.call("admin_list_unadopted_repos"):
         _ok(agent, "admin_delete_unadopted_repo", owner=ADMIN_USER, repo=name)
         return
-    repo = agent.call("get_repo", owner=ADMIN_USER, repo=name)
-    if "error" in repo:
-        assert "Gitea API 404 " in repo["error"], repo
-    else:
+    if agent.op("gitea_read", "RepoSearch", q=name):
         _ok(agent, "delete_repo", owner=ADMIN_USER, repo=name)
 
 
@@ -144,7 +133,7 @@ class TestAgentWorkflow:
 
     def test_12_edit_repo(self, agent):
         """Agent updates repo description."""
-        result = agent.call("edit_repo",
+        result = agent.op("gitea_write", "RepoEdit",
             owner=self.owner,
             repo=self.repo_name,
             description="Updated by agent",
@@ -155,10 +144,8 @@ class TestAgentWorkflow:
 
     def test_13_search_repos(self, agent):
         """Agent searches for repos."""
-        result = agent.call("search_repos", query="agent-test")
-        # search_repos returns {"data": [...], "ok": true}
-        data = result.get("data", result) if isinstance(result, dict) else result
-        assert len(data) >= 1
+        result = agent.op("gitea_read", "RepoSearch", q="agent-test")
+        assert self.repo_name in [r["full_name"].split("/")[1] for r in result]
 
     def test_14_repo_topics(self, agent):
         """Agent sets and reads topics."""
@@ -180,7 +167,7 @@ class TestAgentWorkflow:
 
     def test_20_create_file(self, agent):
         """Agent creates a file in the repo."""
-        result = agent.call("create_file",
+        result = agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",
@@ -191,7 +178,7 @@ class TestAgentWorkflow:
 
     def test_21_get_file_content(self, agent):
         """Agent reads the file back."""
-        result = agent.call("get_file_content",
+        result = agent.op("gitea_read", "RepoGetContents",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",
@@ -202,7 +189,7 @@ class TestAgentWorkflow:
 
     def test_22_update_file(self, agent):
         """Agent updates the file."""
-        result = agent.call("update_file",
+        result = agent.op("gitea_write", "RepoUpdateFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",
@@ -214,17 +201,17 @@ class TestAgentWorkflow:
 
     def test_23_get_directory(self, agent):
         """Agent lists directory contents."""
-        result = agent.call("get_directory_content",
+        result = agent.op("gitea_read", "RepoGetDirContents",
             owner=self.owner,
             repo=self.repo_name,
-            dirpath="src",
+            filepath="src",
         )
         assert isinstance(result, list)
         assert any(f["name"] == "hello.py" for f in result)
 
     def test_24_get_raw_file(self, agent):
         """Agent reads raw file content."""
-        result = agent.call_raw("get_raw_file",
+        result = agent.text("gitea_read", "RepoGetRawFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",
@@ -233,14 +220,14 @@ class TestAgentWorkflow:
 
     def test_25_create_more_files(self, agent):
         """Agent creates additional files for later use."""
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath="docs/README.md",
             content="# Documentation\n\nThis is the docs folder.\n",
             message="Add docs/README.md",
         )
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath=".gitea/workflows/test.yml",
@@ -291,7 +278,7 @@ jobs:
 
     def test_33_create_file_in_branch(self, agent):
         """Agent creates a file in the feature branch."""
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/feature.py",
@@ -420,7 +407,7 @@ jobs:
 
     def test_56_set_deadline(self, agent):
         """Agent sets a deadline."""
-        result = agent.call("set_issue_deadline",
+        result = agent.op("gitea_write", "IssueEditIssueDeadline",
             owner=self.owner,
             repo=self.repo_name,
             index=self.issue_index,
@@ -531,7 +518,7 @@ jobs:
 
     def test_62_search_issues(self, agent):
         """Agent searches issues."""
-        result = agent.call("list_issues",
+        result = agent.op("gitea_read", "IssueListIssues",
             owner=self.owner,
             repo=self.repo_name,
         )
@@ -545,11 +532,8 @@ jobs:
         nothing) fails instead of passing on a one-sided positive check.
         """
         def numbers(**params):
-            # Raised limit keeps this independent of how many issues earlier
-            # tests create, up to Gitea's 50-item response cap (the default
-            # limit 20 plus newest-first ordering would hide the oldest).
-            return [i["number"] for i in agent.call("list_issues",
-                owner=self.owner, repo=self.repo_name, limit=100, **params,
+            return [i["number"] for i in agent.op("gitea_read", "IssueListIssues",
+                owner=self.owner, repo=self.repo_name, **params,
             )]
 
         unfiltered = numbers()
@@ -569,7 +553,7 @@ jobs:
             body="<brief>Control issue with no milestone and no assignee</brief>\nExists to prove the list_issues filters exclude non-matching issues.",
         )
         TestAgentWorkflow.filter_issue_index = created["number"]
-        self._assert_filter_excludes(agent, milestone="v1.0")
+        self._assert_filter_excludes(agent, milestones="v1.0")
 
     def test_64_list_issues_assignee_filter(self, agent):
         """Agent filters issues by assignee: unassigned issues must drop out."""
@@ -579,13 +563,13 @@ jobs:
             index=self.issue_index,
             assignees=[ADMIN_USER],
         )
-        self._assert_filter_excludes(agent, assignee=ADMIN_USER)
+        self._assert_filter_excludes(agent, assigned_by=ADMIN_USER)
 
     # ── 8. Pull Requests ──────────────────────────────────────
 
     def test_70_create_pr(self, agent):
         """Agent creates a pull request."""
-        result = agent.call("create_pull_request",
+        result = agent.op("gitea_write", "RepoCreatePullRequest",
             owner=self.owner,
             repo=self.repo_name,
             title="Add new feature",
@@ -607,7 +591,7 @@ jobs:
 
     def test_72_list_prs(self, agent):
         """Agent lists PRs."""
-        result = agent.call("list_pull_requests",
+        result = agent.op("gitea_read", "RepoListPullRequests",
             owner=self.owner,
             repo=self.repo_name,
             state="open",
@@ -769,9 +753,12 @@ jobs:
             owner=self.owner,
             repo=self.repo_name,
             page_name="Home",
+            title="Home",
             content="# Welcome\n\nThis wiki was updated by the agent.\n",
             message="Update wiki home page",
         )
+        page = agent.call("get_wiki_page", owner=self.owner, repo=self.repo_name, page_name="Home")
+        assert "updated by the agent" in base64.b64decode(page["content_base64"]).decode()
 
     def test_93_list_wiki(self, agent):
         """Agent lists wiki pages."""
@@ -1015,13 +1002,13 @@ jobs:
 
     def test_140_admin_list_users(self, agent):
         """Agent lists all users (admin)."""
-        result = agent.call("admin_list_users")
+        result = agent.op("gitea_admin_read", "AdminSearchUsers")
         assert isinstance(result, list)
         assert any(u["login"] == ADMIN_USER for u in result)
 
     def test_141_admin_create_user(self, agent):
         """Agent creates a user (admin)."""
-        result = agent.call("admin_create_user",
+        result = agent.op("gitea_admin_write", "AdminCreateUser",
             username="testuser2",
             email="user2@test.local",
             password="testuser1234",
@@ -1031,7 +1018,7 @@ jobs:
 
     def test_142_admin_edit_user(self, agent):
         """Agent edits a user (admin)."""
-        result = agent.call("admin_edit_user",
+        result = agent.op("gitea_admin_write", "AdminEditUser",
             username="testuser2",
             login_name="testuser2",
             active=True,
@@ -1168,7 +1155,7 @@ jobs:
 
     def test_165_delete_issue_deadline(self, agent):
         """Agent removes the deadline set in test_56."""
-        agent.call("delete_issue_deadline",
+        agent.op("gitea_delete", "IssueDeleteIssueDeadline",
             owner=self.owner, repo=self.repo_name,
             index=self.issue_index,
         )
@@ -1299,7 +1286,7 @@ jobs:
     def test_175_check_following(self, agent):
         """Agent checks a following relationship it hasn't established yet."""
         # test_310 covers the positive side after actually following.
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("check_user_following",
                 username=ADMIN_USER, target="testuser2",
             )
@@ -1360,7 +1347,7 @@ jobs:
     def test_183_repo_teams(self, agent):
         """Agent lists teams of a user-owned repo — Gitea serves this only for
         org repos (405). The org-repo path is covered in test_330."""
-        with gitea_error(agent, 405):
+        with gitea_error(405):
             agent.call("list_repo_teams",
                 owner=self.owner, repo=self.repo_name,
             )
@@ -1369,7 +1356,7 @@ jobs:
 
     def test_184_admin_list_repos(self, agent):
         """Agent lists all repos (admin) via search."""
-        result = agent.call("admin_list_repos")
+        result = agent.op("gitea_admin_read", "AdminListRepos")
         assert f"{self.owner}/{self.repo_name}" in [r["full_name"] for r in result]
 
     def test_185_admin_list_emails(self, agent):
@@ -1463,7 +1450,7 @@ jobs:
     def test_196_get_signing_key(self, agent):
         """Agent asks for the instance signing key — the test instance has no
         [repository.signing] key configured, so Gitea says so outright."""
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call_raw("get_signing_key")
 
     def test_198_list_repo_reviewers(self, agent):
@@ -1487,7 +1474,7 @@ jobs:
         sha = commits[0]["sha"]
         # Gitea reports a missing note as a missing commit; pushing a real note
         # needs git over SSH/HTTP, which is outside the MCP surface.
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_repo_git_notes",
                 owner=self.owner, repo=self.repo_name, sha=sha,
             )
@@ -1746,14 +1733,14 @@ jobs:
             new_branch_name="feature/pr-test-2",
             old_branch_name="main",
         )
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner, repo=self.repo_name,
             filepath="src/pr_test2.py",
             content='print("PR test 2")\n',
             message="Add pr_test2.py",
             branch="feature/pr-test-2",
         )
-        pr = agent.call("create_pull_request",
+        pr = agent.op("gitea_write", "RepoCreatePullRequest",
             owner=self.owner, repo=self.repo_name,
             title="PR for extended testing",
             head="feature/pr-test-2",
@@ -1786,7 +1773,7 @@ jobs:
 
         # Gitea answers 500 "HeadBranch is up to date" when there is nothing to
         # pull in, so move base ahead first.
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner, repo=self.repo_name,
             filepath="src/base_moved.py",
             content='print("base moved")\n',
@@ -1836,7 +1823,7 @@ jobs:
 
         # Only APPROVED / REQUEST_CHANGES reviews are dismissible, and Gitea
         # refuses both on your own PR — so 403 is the reachable contract here.
-        with gitea_error(agent, 403):
+        with gitea_error(403):
             agent.call("dismiss_pull_review",
                 owner=self.owner, repo=self.repo_name,
                 index=pr_idx,
@@ -1861,18 +1848,18 @@ jobs:
         deadline = time.monotonic() + 30.0
         while True:
             wait_for_pr_mergeable(agent, self.owner, self.repo_name, pr_idx)
-            result = agent.call("merge_pull_request",
+            result = agent.outcome("gitea_execute", "MergePullRequest",
                 owner=self.owner, repo=self.repo_name,
                 index=pr_idx,
                 merge_type="merge",
                 delete_branch_after_merge=True,
             )
-            if result == {"status": "ok"}:
+            if not result.is_error:
                 break
             # A delayed branch-update hook can restart the check after the GET.
-            error = result.get("error", "")
-            assert "Gitea API 405 " in error and "'message': 'Please try again later'" in error, result
-            assert time.monotonic() < deadline, result
+            error = result.content[0].text
+            assert "API 405 " in error and "Please try again later" in error, error
+            assert time.monotonic() < deadline, error
             time.sleep(0.1)
         pr = agent.call("get_pull_request",
             owner=self.owner, repo=self.repo_name, index=pr_idx,
@@ -1894,7 +1881,7 @@ jobs:
             owner=self.owner, repo=self.repo_name,
             release_id=self.release_id,
         )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_release",
                 owner=self.owner, repo=self.repo_name,
                 release_id=self.release_id,
@@ -2031,7 +2018,7 @@ jobs:
         """Agent lists GPG keys and gets rejected on a malformed one."""
         assert agent.call("list_gpg_keys") == []
 
-        with gitea_error(agent, 422):
+        with gitea_error(422):
             agent.call("create_gpg_key",
                 armored_public_key="not-a-real-key",
             )
@@ -2060,17 +2047,17 @@ jobs:
     def test_290_delete_file(self, agent):
         """Agent deletes a file."""
         # Create a file to delete
-        agent.call("create_file",
+        agent.op("gitea_write", "RepoCreateFile",
             owner=self.owner, repo=self.repo_name,
             filepath="temp_delete_me.txt",
             content="Delete me\n",
             message="Add temp file",
         )
-        file_info = agent.call("get_file_content",
+        file_info = agent.op("gitea_read", "RepoGetContents",
             owner=self.owner, repo=self.repo_name,
             filepath="temp_delete_me.txt",
         )
-        agent.call("delete_file",
+        agent.op("gitea_delete", "RepoDeleteFile",
             owner=self.owner, repo=self.repo_name,
             filepath="temp_delete_me.txt",
             message="Delete temp file",
@@ -2108,9 +2095,9 @@ jobs:
         # event, and Gitea skips the doer, so the inbox stays empty.
         assert agent.call("list_notifications") == []
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_notification_thread", thread_id=999999)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("mark_notification_read", thread_id=999999)
 
     # ── 44. User mgmt extended ────────────────────────────────
@@ -2122,7 +2109,7 @@ jobs:
             username=ADMIN_USER, target="testuser2",
         )
         agent.call("unfollow_user", username="testuser2")
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("check_user_following",
                 username=ADMIN_USER, target="testuser2",
             )
@@ -2247,7 +2234,7 @@ jobs:
         agent.call("remove_org_public_member",
             org=self.org_name, username=ADMIN_USER,
         )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("check_org_public_member",
                 org=self.org_name, username=ADMIN_USER,
             )
@@ -2330,18 +2317,18 @@ jobs:
 
     def test_353_admin_rename_user(self, agent):
         """Agent renames a user (admin)."""
-        agent.call("admin_create_user",
+        agent.op("gitea_admin_write", "AdminCreateUser",
             username="temprename",
             email="temprename@test.local",
             password="testuser1234",
             must_change_password=False,
         )
-        agent.call("admin_rename_user",
+        agent.op("gitea_admin_write", "AdminRenameUser",
             username="temprename",
             new_username="temprenamed",
         )
         assert agent.call("get_user", username="temprenamed")["login"] == "temprenamed"
-        agent.call("admin_delete_user", username="temprenamed", purge=True)
+        agent.op("gitea_admin_write", "AdminDeleteUser", username="temprenamed", purge=True)
 
     def test_354_admin_user_public_keys(self, agent, ssh_pubkey):
         """Agent manages user public keys via admin API."""
@@ -2377,11 +2364,11 @@ jobs:
             _ok(agent, "admin_delete_unadopted_repo", owner=ADMIN_USER, repo=discard)
             assert agent.call("admin_list_unadopted_repos") == []
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("admin_adopt_repo",
                 owner=ADMIN_USER, repo="nonexistent-repo",
             )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("admin_delete_unadopted_repo",
                 owner=ADMIN_USER, repo="nonexistent-repo",
             )
@@ -2449,7 +2436,7 @@ jobs:
         agent.call("delete_package",
             owner=self.owner, type="generic", name="agent-pkg", version="1.0.0",
         )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_package",
                 owner=self.owner, type="generic", name="agent-pkg", version="1.0.0",
             )
@@ -2493,7 +2480,7 @@ jobs:
             assert not listed.get("token")
             agent.call("delete_deploy_key", owner=self.owner, repo=self.repo_name, key_id=key_id)
             assert key_id not in [k["id"] for k in agent.call("list_deploy_keys", owner=self.owner, repo=self.repo_name)]
-            with gitea_error(agent, 404):
+            with gitea_error(404):
                 agent.call("get_deploy_key", owner=self.owner, repo=self.repo_name, key_id=key_id)
 
     # ── 51. Workflows/CI extended ─────────────────────────────
@@ -2526,18 +2513,18 @@ jobs:
         assert job["run_id"] == run_id
 
         # Logs only exist once a runner picks the job up; none is registered.
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_workflow_job_logs",
                 owner=self.owner, repo=self.repo_name, job_id=job_id,
             )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_workflow_run_logs",
                 owner=self.owner, repo=self.repo_name, run_id=run_id,
             )
 
     def _dispatch_and_wait(self, agent) -> dict:
         """Dispatch test.yml and return the run it queues - newer than every run seen before."""
-        seen = {r["id"] for r in agent.call("list_workflow_runs",
+        seen = {r["id"] for r in agent.op("gitea_read", "GetWorkflowRuns",
             owner=self.owner, repo=self.repo_name,
         )}
         agent.call("dispatch_workflow",
@@ -2546,7 +2533,7 @@ jobs:
         )
         deadline = time.monotonic() + 20.0
         while time.monotonic() < deadline:
-            fresh = [r for r in agent.call("list_workflow_runs",
+            fresh = [r for r in agent.op("gitea_read", "GetWorkflowRuns",
                 owner=self.owner, repo=self.repo_name,
             ) if r["id"] not in seen]
             if fresh:
@@ -2576,7 +2563,7 @@ jobs:
         assert (result["status"], result["conclusion"]) == ("completed", "cancelled")
 
         for op in ("cancel_workflow_run", "force_cancel_workflow_run", "approve_workflow_run"):
-            with gitea_error(agent, 409):
+            with gitea_error(409):
                 agent.call(op, owner=self.owner, repo=self.repo_name, run_id=run["id"])
 
     # ── 52. Runners ───────────────────────────────────────────
@@ -2596,11 +2583,11 @@ jobs:
         )
         assert token["token"]
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_repo_runner",
                 owner=self.owner, repo=self.repo_name, runner_id=99999,
             )
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("delete_repo_runner",
                 owner=self.owner, repo=self.repo_name, runner_id=99999,
             )
@@ -2612,9 +2599,9 @@ jobs:
         }
         assert agent.call("create_org_runner_token", org=self.org_name)["token"]
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_org_runner", org=self.org_name, runner_id=99999)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("delete_org_runner", org=self.org_name, runner_id=99999)
 
     def test_392_user_runners(self, agent):
@@ -2622,9 +2609,9 @@ jobs:
         assert agent.call("list_user_runners") == {"runners": [], "total_count": 0}
         assert agent.call("create_user_runner_token")["token"]
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_user_runner", runner_id=99999)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("delete_user_runner", runner_id=99999)
 
     def test_393_admin_runners(self, agent):
@@ -2632,9 +2619,9 @@ jobs:
         assert agent.call("list_admin_runners") == {"runners": [], "total_count": 0}
         assert agent.call("create_admin_runner_token")["token"]
 
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_admin_runner", runner_id=99999)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("delete_admin_runner", runner_id=99999)
 
     @pytest.mark.parametrize("scope", ["repo", "org", "my"])
@@ -2690,7 +2677,7 @@ jobs:
         columns = agent.call(f"list_{scope}_project_columns", **params)
         assert [c["id"] for c in columns] == [done, todo, disposable]
         assert [c["sorting"] for c in columns] == [0, 1, 2]
-        with gitea_error(agent, 422):
+        with gitea_error(422):
             agent.call(f"move_{scope}_project_columns", **params, column_ids=[todo])
         assert [c["id"] for c in agent.call(f"list_{scope}_project_columns", **params)] == [done, todo, disposable]
         agent.call(f"set_{scope}_project_default_column", **params, column_id=done)
@@ -2710,7 +2697,7 @@ jobs:
             title=f"Outside the {scope} project scope",
             body="<brief>Foreign project scope fixture</brief>",
         )
-        with gitea_error(agent, 404 if scope == "repo" else 403):
+        with gitea_error(404 if scope == "repo" else 403):
             agent.call(f"add_issue_to_{scope}_project_column", **params,
                 column_id=todo, issue_id=foreign_issue["id"],
             )
@@ -2719,7 +2706,7 @@ jobs:
         agent.call(f"move_{scope}_project_issue", **params, issue_id=issue_id, column_id=done, sorting=0)
         assert agent.call(f"list_{scope}_project_column_issues", **params, column_id=todo) == []
         assert [i["id"] for i in agent.call(f"list_{scope}_project_column_issues", **params, column_id=done)] == [issue_id]
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call(f"remove_issue_from_{scope}_project_column", **params, column_id=todo, issue_id=issue_id)
         assert agent.call(f"get_{scope}_project", **params)["num_issues"] == 1
 
@@ -2727,9 +2714,9 @@ jobs:
         assert agent.call(f"get_{scope}_project", **params)["state"] == "closed"
         assert project_id not in [p["id"] for p in agent.call(f"list_{scope}_projects", **scope_params)]
         assert project_id in [p["id"] for p in agent.call(f"list_{scope}_projects", **scope_params, state="closed")]
-        with gitea_error(agent, 403):
+        with gitea_error(403):
             agent.call(f"create_{scope}_project_column", **params, title="Rejected while closed")
-        with gitea_error(agent, 403):
+        with gitea_error(403):
             agent.call(f"move_{scope}_project_issue", **params, issue_id=issue_id, column_id=todo)
         assert [c["id"] for c in agent.call(f"list_{scope}_project_columns", **params)] == [done, todo, disposable]
         assert [i["id"] for i in agent.call(f"list_{scope}_project_column_issues", **params, column_id=done)] == [issue_id]
@@ -2740,12 +2727,12 @@ jobs:
         assert agent.call(f"get_{scope}_project", **params)["num_issues"] == 0
         agent.call(f"delete_{scope}_project_column", **params, column_id=disposable)
         assert [c["id"] for c in agent.call(f"list_{scope}_project_columns", **params)] == [done, todo]
-        with gitea_error(agent, 422):
+        with gitea_error(422):
             agent.call(f"delete_{scope}_project_column", **params, column_id=done)
         assert agent.call(f"get_{scope}_project_column", **params, column_id=done)["default"] is True
         agent.call(f"delete_{scope}_project", **params)
         assert project_id not in [p["id"] for p in agent.call(f"list_{scope}_projects", **scope_params, state="all")]
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call(f"get_{scope}_project", **params)
         assert agent.call("get_issue", owner=owner, repo=repo, index=issue["number"])["id"] == issue_id
 
@@ -2773,7 +2760,7 @@ jobs:
 
     def test_395_create_repo_from_template(self, agent):
         """Agent creates a repo from a template."""
-        assert agent.call("edit_repo",
+        assert agent.op("gitea_write", "RepoEdit",
             owner=self.owner, repo=self.repo_name,
             template=True,
         )["template"] is True
@@ -2791,7 +2778,7 @@ jobs:
         assert result["name"] == "from-template-repo"
         agent.call("delete_repo", owner=self.owner, repo="from-template-repo")
 
-        assert agent.call("edit_repo",
+        assert agent.op("gitea_write", "RepoEdit",
             owner=self.owner, repo=self.repo_name,
             template=False,
         )["template"] is False
@@ -2825,28 +2812,18 @@ jobs:
         """Agent cleans up the organization."""
         agent.call("delete_team", team_id=self.team_id)
         agent.call("delete_org", org=self.org_name)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_org", org=self.org_name)
 
     def test_901_cleanup_user(self, agent):
         """Agent cleans up the test user."""
-        agent.call("admin_delete_user", username="testuser2", purge=True)
-        with gitea_error(agent, 404):
+        agent.op("gitea_admin_write", "AdminDeleteUser", username="testuser2", purge=True)
+        with gitea_error(404):
             agent.call("get_user", username="testuser2")
 
     def test_999_delete_repo(self, agent):
         """Agent deletes the test repo."""
         agent.call("delete_repo", owner=self.owner, repo=self.repo_name)
-        with gitea_error(agent, 404):
+        with gitea_error(404):
             agent.call("get_repo", owner=self.owner, repo=self.repo_name)
 
-    def test_final_print_log(self, agent):
-        """Print the full agent call log."""
-        print(f"\n{'='*60}")
-        print(f"Agent made {len(agent.call_log)} MCP tool calls total")
-        print(f"{'='*60}")
-        tools_used = {e["tool"] for e in agent.call_log}
-        print(f"Unique tools used: {len(tools_used)}")
-        for tool in sorted(tools_used):
-            count = sum(1 for e in agent.call_log if e["tool"] == tool)
-            print(f"  {tool}: {count}x")

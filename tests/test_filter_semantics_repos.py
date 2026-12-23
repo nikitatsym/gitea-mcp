@@ -30,7 +30,7 @@ TOPIC = f"{PREFIX}topic"
 # alpha/zulu tails give `sort`/`order` an unambiguous alphabetical pair.
 REPO_TAGGED = f"{TOPIC}-alpha"
 REPO_UNTAGGED = f"{TOPIC}-zulu"
-# Public control: the repo that must survive admin_list_repos' private=False,
+# Public control: the repo that must survive AdminListRepos' private=False,
 # proving `private` widens the listing to private repos rather than narrowing
 # it to private-only.
 REPO_PUBLIC = f"{PREFIX}public"
@@ -62,32 +62,32 @@ def _full(name: str) -> str:
 
 
 def _searched_repos(agent, query: str, **params) -> list[str]:
-    """full_name list from search_repos, narrowed to this module's repos.
+    """full_name list from RepoSearch, narrowed to this module's repos.
 
     Result order is preserved — the sort/order test reads positions off it.
     """
-    found = agent.call("search_repos", query=query, limit=50, **params)
+    found = agent.op("gitea_read", "RepoSearch", q=query, **params)
     mine = f"{ADMIN_USER}/{PREFIX}"
     return [r["full_name"] for r in found if r["full_name"].startswith(mine)]
 
 
 def _file_text(agent, **params) -> str:
-    """Decoded body of the probe file as get_file_content serves it."""
-    result = agent.call("get_file_content",
+    """Decoded body of the probe file as RepoGetContents serves it."""
+    result = agent.op("gitea_read", "RepoGetContents",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH, **params,
     )
     return base64.b64decode(result["content"]).decode()
 
 
 def _raw_text(agent, **params) -> str:
-    return agent.call_raw("get_raw_file",
+    return agent.text("gitea_read", "RepoGetRawFile",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH, **params,
     )
 
 
 def _dir_entries(agent, **params) -> set[str]:
-    entries = agent.call("get_directory_content",
-        owner=ADMIN_USER, repo=REPO_TAGGED, dirpath=REF_DIR, **params,
+    entries = agent.op("gitea_read", "RepoGetDirContents",
+        owner=ADMIN_USER, repo=REPO_TAGGED, filepath=REF_DIR, **params,
     )
     return {entry["name"] for entry in entries}
 
@@ -124,7 +124,7 @@ def _commit_stats(agent, **params) -> list:
 
 
 def _create_file(agent, filepath: str, content: str, message: str, branch: str) -> None:
-    agent.call("create_file",
+    agent.op("gitea_write", "RepoCreateFile",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=filepath,
         content=content, message=message, branch=branch,
     )
@@ -160,12 +160,12 @@ def repos(agent):
     agent.call("set_repo_topics", owner=ADMIN_USER, repo=REPO_TAGGED, topics=[TOPIC])
 
     _create_file(agent, PROBE_PATH, DEFAULT_TEXT, PROBE_COMMIT, DEFAULT_BRANCH)
-    probe = agent.call("get_file_content",
+    probe = agent.op("gitea_read", "RepoGetContents",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH,
     )
     # new_branch forks REF_BRANCH off the default branch and commits there,
     # leaving the default branch on DEFAULT_TEXT.
-    agent.call("update_file",
+    agent.op("gitea_write", "RepoUpdateFile",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH,
         content=BRANCH_TEXT, message=BRANCH_COMMIT, sha=probe["sha"],
         branch=DEFAULT_BRANCH, new_branch=REF_BRANCH,
@@ -224,9 +224,7 @@ class TestRepoFilterSemantics:
         public control is what pins the direction — a private-only reading of
         the param would drop it instead.
         """
-        # Raised limit: the instance is shared, the default page of 20 could
-        # miss this module's repos behind other suites' fixtures.
-        listed = {repo["full_name"]: repo for repo in agent.call("admin_list_repos", limit=50)}
+        listed = {repo["full_name"]: repo for repo in agent.op("gitea_admin_read", "AdminListRepos")}
 
         assert listed[_full(REPO_TAGGED)]["private"] is True
         assert listed[_full(REPO_UNTAGGED)]["private"] is True
@@ -234,25 +232,25 @@ class TestRepoFilterSemantics:
 
         public_only = {
             repo["full_name"]
-            for repo in agent.call("admin_list_repos", limit=50, private=False)
+            for repo in agent.op("gitea_admin_read", "AdminListRepos", private=False)
         }
         assert _full(REPO_TAGGED) not in public_only
         assert _full(REPO_UNTAGGED) not in public_only
         assert _full(REPO_PUBLIC) in public_only
 
-    # ── ref: get_file_content / get_raw_file / get_directory_content ──
+    # ── ref: RepoGetContents / RepoGetRawFile / RepoGetDirContents ──
 
-    def test_get_file_content_ref_selects_the_branch(self, agent):
+    def test_contents_ref_selects_the_branch(self, agent):
         """`ref` reads the named branch; omitting it reads the default branch."""
         assert _file_text(agent) == DEFAULT_TEXT
         assert _file_text(agent, ref=REF_BRANCH) == BRANCH_TEXT
 
-    def test_get_raw_file_ref_selects_the_branch(self, agent):
+    def test_raw_file_ref_selects_the_branch(self, agent):
         """Same file, raw endpoint: `ref` must move the same way."""
         assert _raw_text(agent) == DEFAULT_TEXT
         assert _raw_text(agent, ref=REF_BRANCH) == BRANCH_TEXT
 
-    def test_get_directory_content_ref_selects_the_branch(self, agent):
+    def test_dir_contents_ref_selects_the_branch(self, agent):
         """`ref` lists the branch's tree: the branch-only file appears only there,
         while the file both branches share stays in both listings."""
         default_entries = _dir_entries(agent)

@@ -1,0 +1,100 @@
+# The operations and what each may do. An operation is named after the operationId of its
+# endpoint; an additional operation of the same endpoint has a name of its own and `endpoint`.
+#
+#   group     the tool that serves it: a decision about its effect, not the HTTP verb
+#   endpoint  the operationId, for an additional operation
+#   doc       the description, where the spec's one does not fit
+#   closed    inputs a caller does not get, with the reason
+#   fixed     inputs the server always sends, as JSON
+#   extra     inputs the server handles itself, for a hook in hooks.py
+#   response  "text" for a file that the spec declares as bytes
+
+[AdminCreateUser]
+group = "gitea_admin_write"
+
+[AdminDeleteUser]
+group = "gitea_admin_write"
+
+[AdminEditUser]
+group = "gitea_admin_write"
+
+[AdminListRepos]
+group = "gitea_admin_read"
+endpoint = "repoSearch"
+doc = """List the repositories of the whole instance.
+
+It is a search with the server's token: for an admin it covers private repositories too."""
+
+[AdminRenameUser]
+group = "gitea_admin_write"
+
+[AdminSearchUsers]
+group = "gitea_admin_read"
+
+[GetWorkflowRuns]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[IssueDeleteIssueDeadline]
+group = "gitea_delete"
+endpoint = "issueEditIssueDeadline"
+doc = "Delete the deadline of an issue."
+fixed.due_date = "null"
+
+[IssueEditIssueDeadline]
+group = "gitea_write"
+doc = "Set the deadline of an issue. Only the date counts, the time of day is ignored."
+
+[IssueListIssues]
+group = "gitea_read"
+doc = "List a repository's issues and pull requests."
+extra.brief = { type = "bool", default = true, doc = "false returns full issues; a brief one has the text of the <brief> tag of its body." }
+
+[RepoChangeFiles]
+group = "gitea_write"
+doc = "Create, update, rename or delete several files in one commit."
+closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+
+[RepoCreateFile]
+group = "gitea_write"
+closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+
+[RepoCreatePullRequest]
+group = "gitea_write"
+
+[RepoDeleteFile]
+group = "gitea_delete"
+closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+
+[RepoEdit]
+group = "gitea_write"
+
+[RepoGetContents]
+group = "gitea_read"
+doc = "Get the metadata and the base64 content of a file, or the target of a symlink or a submodule."
+
+[RepoGetContentsList]
+group = "gitea_read"
+doc = "List the root directory of a repository."
+
+[RepoGetDirContents]
+group = "gitea_read"
+endpoint = "repoGetContents"
+doc = "List a directory of a repository other than the root."
+
+[RepoGetRawFile]
+group = "gitea_read"
+doc = "Get a text file from a repository."
+response = "text"
+
+[RepoListPullRequests]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full pull requests; a brief one has the text of the <brief> tag of its body." }
+
+[RepoSearch]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[RepoUpdateFile]
+group = "gitea_write"
+closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."

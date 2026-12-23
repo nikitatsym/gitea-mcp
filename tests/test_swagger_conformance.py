@@ -6,7 +6,7 @@ simply never applies (`milestone` where the API wants `milestones` was found
 that way). Neither the type system nor the integration suite can see that class
 of typo, so this test reads every registered op in `gitea_mcp.tools` off its own
 AST and asserts each call's method, path, query-param names, body-field names,
-and body requiredness against the live pinned instance's `swagger.v1.json`.
+and body requiredness against `codegen/swagger.v1.json`, the spec of the test image.
 
 Waiving a shape waives only what the reader could not see. An op that hides one
 call behind an expression the extractor cannot read still has its other calls
@@ -52,27 +52,27 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 
-import httpx
 import pytest
+from spec import SPEC
 
-from gitea_mcp import server, tools
+from gitea_mcp import tools
+from gitea_mcp.server import server
 
-pytestmark = pytest.mark.integration
+# The operations of tools.py by function name.
+_OPS = {
+    operation.run.__name__: operation
+    for operation in (*server._operations.values(), *server._root.values())
+    if operation.run.__module__ == tools.__name__
+}
 
 # Shapes the extractor below cannot read, mapped to the exact reasons it
 # reports. The reasons are matched entry for entry, so a second unreadable shape
 # in an already-waived op still surfaces. ONLY code shapes belong here - never a
 # name mismatch, which is the whole point of this test.
 UNANALYZABLE_OK: dict[str, tuple[str, ...]] = {
-    # The commit author helper takes the assembled body and may add keys to it,
-    # so the extractor stops reading at the handoff. Both ops' method and path
-    # are still checked; the author/email fields are hand-checked against
-    # CreateFileOptions and ChangeFilesOptions.
-    "change_files": ("'body' is handed to another call, which could add keys",),
     # The body comes from the _hook_body() helper. All three ops' method and path
     # are still checked; the four field names are hand-checked against
     # CreateHookOption.
-    "create_file": ("'body' is handed to another call, which could add keys",),
     "create_org_webhook": ("payload is a Call, not a readable dict",),
     "create_repo_webhook": ("payload is a Call, not a readable dict",),
     "create_user_webhook": ("payload is a Call, not a readable dict",),
@@ -89,48 +89,7 @@ UNANALYZABLE_OK: dict[str, tuple[str, ...]] = {
     "list_user_access_tokens": (
         "calls _basic_auth_identity(), which makes HTTP calls this extractor cannot read",
     ),
-    # The blocking waiters poll through asyncio.to_thread(_fetch_*), so their
-    # requests are made by a helper this extractor cannot read. Those helpers hit
-    # the same endpoints get_workflow_run / get_workflow_job /
-    # list_workflow_run_jobs / get_workflow_job_logs check in their own right.
-    "workflow_jobs_wait": (
-        "passes around _fetch_job_slim(), which makes HTTP calls this extractor cannot read",
-        "passes around _job_log_tail(), which makes HTTP calls this extractor cannot read",
-    ),
-    "workflow_runs_wait": (
-        (
-            "passes around _fetch_failed_job_logs(), which makes HTTP calls this "
-            "extractor cannot read"
-        ),
-        (
-            "passes around _fetch_run_jobs_slim(), which makes HTTP calls this "
-            "extractor cannot read"
-        ),
-        "passes around _fetch_run_slim(), which makes HTTP calls this extractor cannot read",
-    ),
-    # Same polling helpers, one indirection further: the op hands the poll and
-    # enrichment callables to the background loop.
-    "workflow_jobs_wait_start": (
-        "passes around _do_job_poll(), which makes HTTP calls this extractor cannot read",
-        "passes around _enrich_job_final(), which makes HTTP calls this extractor cannot read",
-        "passes around _job_loop(), which makes HTTP calls this extractor cannot read",
-    ),
-    "workflow_runs_wait_start": (
-        "passes around _do_run_poll(), which makes HTTP calls this extractor cannot read",
-        "passes around _enrich_run_final(), which makes HTTP calls this extractor cannot read",
-        "passes around _run_loop(), which makes HTTP calls this extractor cannot read",
-    ),
 }
-
-# Ops with no wire call of their own: they only drive the local wait registry,
-# whose polling happens in the *_wait_start ops' background task.
-NO_WIRE_CALL_OK: frozenset[str] = frozenset({
-    "waits_list",
-    "workflow_jobs_wait_cancel",
-    "workflow_jobs_wait_poll",
-    "workflow_runs_wait_cancel",
-    "workflow_runs_wait_poll",
-})
 
 
 # Endpoints whose handler reads a body the spec never declares: Gitea's
@@ -165,7 +124,7 @@ _CLIENT_VERBS = {
     "patch": "PATCH",
     "delete": "DELETE",
 }
-_RAW_VERBS = {"_json", "_text", "_bytes"}
+_RAW_VERBS = {"_json", "request"}
 # Kwargs that carry transport detail, not wire field names: `headers` and
 # `content_type` set the request's shape, `files`/`field`/`filename`/`data`
 # name a multipart part rather than a body field the spec would list, and
@@ -231,7 +190,7 @@ def _reaches_wire(target: Callable[..., Any], seen: frozenset[str]) -> bool:
             continue
         callee = _ours(getattr(module, node.id, None))
         # Registered ops are checked in their own right.
-        if callee is None or _key(callee) in seen or hasattr(callee, "_mcp_group"):
+        if callee is None or _key(callee) in seen or callee.__name__ in _OPS:
             continue
         if _reaches_wire(callee, seen):
             return True
@@ -401,7 +360,7 @@ class _OpExtractor:
         """Block ops whose helpers hit the wire where this test cannot see."""
         target = _ours(obj)
         # Registered ops another op drives are checked in their own right.
-        if target is None or hasattr(target, "_mcp_group"):
+        if target is None or target.__name__ in _OPS:
             return
         if _hits_wire(target):
             self._block(f"{how} {label}(), which makes HTTP calls this extractor cannot read")
@@ -689,11 +648,8 @@ def _extract_ops() -> _Ops:
     calls: dict[str, list[_WireCall]] = {}
     blocked: dict[str, tuple[str, ...]] = {}
     no_wire_call: list[str] = []
-    members = inspect.getmembers(
-        tools, lambda o: inspect.isfunction(o) and hasattr(o, "_mcp_group")
-    )
-    for name, fn in sorted(members):
-        extractor = _OpExtractor(fn)
+    for name, operation in sorted(_OPS.items()):
+        extractor = _OpExtractor(operation.run)
         found = extractor.calls()
         if found:
             calls[name] = found
@@ -863,11 +819,8 @@ class _Swagger:
 
 
 @pytest.fixture(scope="session")
-def swagger(gitea_instance: str) -> _Swagger:
-    """The pinned instance's own spec. Served at the server root, not under /api/v1."""
-    response = httpx.get(f"{gitea_instance}/swagger.v1.json", timeout=60.0)
-    response.raise_for_status()
-    return _Swagger(response.json())
+def swagger() -> _Swagger:
+    return _Swagger(SPEC)
 
 
 def _checked_calls() -> Iterator[tuple[str, _WireCall]]:
@@ -883,25 +836,6 @@ def _endpoints_we_call(swagger: _Swagger) -> Iterator[tuple[str, _Endpoint]]:
 
 
 # -- Tests ------------------------------------------------------------------
-
-
-def test_every_exposed_operation_is_checked() -> None:
-    """Ops are discovered by an attribute, so renaming the registry marker would
-    silently empty this whole suite. Anchor discovery to what the server exposes."""
-    ops = _extract_ops()
-    discovered = set(ops.calls) | set(ops.blocked) | set(ops.no_wire_call)
-    covered = {server._to_pascal(name) for name in discovered}
-    # Group meta-tools dispatch to grouped ops; anything else registered
-    # directly is a ROOT op and is exposed under its own name.
-    root_tools = set(server.mcp._tool_manager._tools) - set(server._group_ops)
-    exposed = {op for group in server._group_ops.values() for op in group} | {
-        server._to_pascal(name) for name in root_tools
-    }
-    missing = sorted(exposed - covered)
-    assert exposed and not missing, (
-        f"{len(missing)} operation(s) the server exposes are invisible to this "
-        f"conformance test: {missing}"
-    )
 
 
 def test_every_unreadable_shape_is_allowlisted() -> None:
@@ -935,15 +869,9 @@ def test_allowlists_have_no_stale_entries() -> None:
     )
 
 
-def test_no_wire_call_ops_are_expected() -> None:
+def test_every_operation_has_a_readable_call() -> None:
     ops = _extract_ops()
-    unexpected = sorted(set(ops.no_wire_call) - NO_WIRE_CALL_OK)
-    assert not unexpected, (
-        "Ops with no readable wire call of their own. If they truly only "
-        f"drive other registered ops, add them to NO_WIRE_CALL_OK: {unexpected}"
-    )
-    stale = sorted(NO_WIRE_CALL_OK - set(ops.no_wire_call))
-    assert not stale, f"NO_WIRE_CALL_OK entries no longer match reality: {stale}"
+    assert not ops.no_wire_call, f"Ops with no readable wire call of their own: {ops.no_wire_call}"
 
 
 def test_spec_marks_no_body_property_read_only(swagger: _Swagger) -> None:
@@ -1049,7 +977,7 @@ def test_required_body_params_are_required(swagger: _Swagger) -> None:
         if not required_on_wire:
             continue
         fn = getattr(tools, op)
-        required_args = set(fn._params_model.model_json_schema().get("required") or ())
+        required_args = set(_OPS[op].params.model_json_schema().get("required") or ())
         wire_of = _arg_wire_names(fn)
         for arg, param in inspect.signature(fn).parameters.items():
             wire = wire_of.get(arg, arg)
@@ -1161,29 +1089,11 @@ def test_wire_calls_match_swagger(swagger: _Swagger) -> None:
     )
 
 
-def _endpoints_reached(swagger: _Swagger) -> set[tuple[str, str]]:
+def endpoints_reached() -> set[tuple[str, str]]:
     """Spec (path, method) pairs some op actually calls."""
+    swagger = _Swagger(SPEC)
     return {
         (path, call.method)
         for _, call in _checked_calls()
         for path in swagger.candidates(call.path, call.method)
     }
-
-
-def test_every_spec_endpoint_has_an_operation(swagger: _Swagger) -> None:
-    """The other direction of this module: spec -> code, not code -> spec.
-
-    Every other test here iterates the calls read off `tools.py` and looks each
-    one up in the spec, so an endpoint no op calls is not in the iteration at
-    all. That is how avatars and attachments sat uncovered while the suite was
-    green and the README claimed full coverage.
-
-    There is deliberately no allowlist. An endpoint is covered by writing the
-    op, not by naming the endpoint here.
-    """
-    uncovered = sorted(set(swagger.endpoints) - _endpoints_reached(swagger))
-    assert not uncovered, (
-        f"{len(uncovered)} of {len(swagger.endpoints)} spec endpoints have no "
-        "operation. Each is a piece of the Gitea API agents cannot reach:\n"
-        + "\n".join(f"  {method} {path}" for path, method in uncovered)
-    )

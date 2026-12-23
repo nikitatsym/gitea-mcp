@@ -26,7 +26,7 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
+import httpx2
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = ROOT / "tests" / "docker-compose.yml"
@@ -61,7 +61,7 @@ def wait_for_ready(url: str, timeout: int) -> None:
     while time.time() < deadline:
         attempts += 1
         try:
-            r = httpx.get(f"{url}/api/v1/version", timeout=5)
+            r = httpx2.get(f"{url}/api/v1/version", timeout=5)
             if r.status_code == 200:
                 elapsed = int(timeout - (deadline - time.time()))
                 print(f"[bootstrap] ready after {elapsed}s ({attempts} attempts)")
@@ -117,7 +117,7 @@ def existing_token_works(url: str) -> str | None:
         # Probe a write-scoped endpoint so we don't accept a token that's
         # missing the scopes we need for the test suite — `/user` requires
         # any non-anonymous token.
-        r = httpx.get(
+        r = httpx2.get(
             f"{url}/api/v1/user",
             headers={"Authorization": f"token {token}"},
             timeout=5,
@@ -133,7 +133,7 @@ def existing_token_works(url: str) -> str | None:
 def delete_existing_token(url: str, name: str) -> None:
     """DELETE the named token if it exists. Uses HTTP Basic auth — token
     auth is rejected by /users/{user}/tokens endpoints."""
-    r = httpx.delete(
+    r = httpx2.delete(
         f"{url}/api/v1/users/{ADMIN_USER}/tokens/{name}",
         auth=(ADMIN_USER, ADMIN_PASS),
         timeout=10,
@@ -153,7 +153,7 @@ def delete_existing_token(url: str, name: str) -> None:
 
 
 def create_token(url: str, name: str) -> str:
-    r = httpx.post(
+    r = httpx2.post(
         f"{url}/api/v1/users/{ADMIN_USER}/tokens",
         json={"name": name, "scopes": ["all"]},
         auth=(ADMIN_USER, ADMIN_PASS),

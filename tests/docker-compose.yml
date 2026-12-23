@@ -1,8 +1,8 @@
 services:
   gitea:
-    # Pinned (28.3.0): error-message texts the pinned-error tests assert drift
-    # across Gitea versions; bump the digest and those assertions together.
-    image: gitea/gitea@sha256:8967bf9deaf3c5c4adae13519436dc1b20c646ac83fe37ae810c933a1045227d
+    # Pinned (28.5.0): codegen/swagger.v1.json is this image's spec, and some tests
+    # assert its error texts; bump the digest, the spec and those assertions together.
+    image: gitea/gitea@sha256:619803f3608fee9d3689e7747343f09ca341230a0c32122740802609b097fa3d
     environment:
       - GITEA__security__INSTALL_LOCK=true
       - GITEA__server__ROOT_URL=http://localhost:3000

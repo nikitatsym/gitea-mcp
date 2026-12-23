@@ -2,8 +2,8 @@
 
 MCP server for Gitea, built for autonomous AI agents.
 
-The supported Gitea baseline and integration harness are 28.3.0. The gate checks
-every endpoint in that release's Swagger against the hand-written operations.
+It is built for the Gitea release pinned in `tests/docker-compose.yml`. The gate
+checks the operations against every endpoint of that release's Swagger spec.
 
 ## Features
 
@@ -12,7 +12,7 @@ every endpoint in that release's Swagger against the hand-written operations.
 - Branches, tags, commits, and status checks
 - Actions / CI workflows and artifacts; job logs come back as text, one job or a whole run at a time
 - Projects (boards): columns and issue placement for repository, organization and user projects
-- **Long-running waiters** - `workflow_runs_wait` / `workflow_jobs_wait` block until a run or job finishes (streaming progress via MCP notifications); non-blocking `*_wait_start` / `*_wait_poll(max_block=...)` / `*_wait_cancel` + `waits_list` keep the agent responsive. Waits tolerate transient API errors (`max_poll_failures`, default 3 consecutive), background waits self-terminate after `max_lifetime` (default 2h), and all wait ops live in `gitea_read` - they only ever GET
+- **Waiting for CI** - `WorkflowRunsWait` holds one call until the runs of a commit, or one run, end (up to 9 minutes, then call it again), and returns the jobs and the log tails of the failed ones
 - Organizations, teams, and user management
 - Webhooks, deploy keys, notifications, wiki, packages
 - Admin endpoints for instance-level operations
@@ -68,11 +68,11 @@ Operations are exposed through risk-graded meta-tools — one tool surface per s
 
 | Meta-tool | Scope | Examples |
 |---|---|---|
-| `gitea_read` | GET, safe / read-only | `ListRepos`, `GetIssue`, `ListPullRequests` |
-| `gitea_write` | Create + update (POST/PUT/PATCH) | `CreateRepo`, `EditIssue`, `CreatePullRequest` |
+| `gitea_read` | GET, safe / read-only | `RepoSearch`, `GetIssue`, `IssueListIssues` |
+| `gitea_write` | Create + update (POST/PUT/PATCH) | `CreateRepo`, `EditIssue`, `RepoCreatePullRequest` |
 | `gitea_execute` | Action triggers with real-world side effects | `MergePullRequest`, `DispatchWorkflow` |
 | `gitea_delete` | Destructive DELETE | `DeleteRepo`, `DeleteBranch` |
-| `gitea_admin_read` | Admin-scope GET | `AdminListUsers`, `AdminListRunners` |
+| `gitea_admin_read` | Admin-scope GET | `AdminSearchUsers`, `AdminListRepos` |
 | `gitea_admin_write` | Admin-scope writes + admin actions | `AdminCreateUser`, `AdminRunCronJob` |
 
 Each meta-tool takes `operation` (PascalCase op name, or `help` / `schema`) plus `params` (dict):
@@ -87,8 +87,10 @@ gitea_write(operation="CreateIssue", params={"owner": "alice", "repo": "x", "tit
 gitea_execute(operation="MergePullRequest", params={"owner": "alice", "repo": "x", "index": 7, "merge_type": "squash"})
 ```
 
-Params are validated strictly via Pydantic: unknown keys, wrong types, and
-missing required fields return a contextual error result with field-level detail.
+Params are validated strictly: unknown keys, wrong types (`"5"` is not `5`) and
+missing required fields fail the call with field-level detail.
+
+A list operation with `page` and `limit` returns every page, or only the given `page`.
 
 ## Creating a Gitea API Token
 
@@ -107,7 +109,24 @@ run `./dev.py check` — install the hook once per clone with
 `python dev.py hook`, which points `core.hooksPath` at the tracked
 `.githooks/`.
 
-npm scripts cover the docker lifecycle around it:
+### Generated operations
+
+`./dev.py generate` builds the operations in `src/gitea_mcp/generated/` from
+three files in `codegen/`:
+
+- `swagger.v1.json` - the spec of the pinned Gitea image;
+- `amendments.toml` - where the spec is wrong or silent, with the reasons;
+- `operations.toml` - which operations exist, their groups and closed inputs.
+
+Code of single operations is in `hooks.py`. An endpoint without an entry in
+`operations.toml` is served by a function in `tools.py`.
+
+To move to another Gitea release, change the image in `tests/docker-compose.yml`
+and run `./dev.py spec`: it copies the spec from the image and generates again.
+
+### Docker
+
+npm scripts cover the docker lifecycle around the gate:
 
 ```bash
 # unit tests (no docker, fast)

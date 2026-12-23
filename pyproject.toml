@@ -8,10 +8,11 @@ version = "1.0.0"
 description = "MCP server for Gitea for autonomous agents"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = [
-    "mcp>=2.0.0,<3",
-    "httpx>=0.27.0",
+    "httpx2>=2.10",
+    "mcp-plinth>=0.1.0",
+    "pydantic>=2.12",
     "pydantic-settings>=2.0",
 ]
 keywords = ["mcp", "gitea", "git", "model-context-protocol", "claude", "ai", "actions", "ci"]
@@ -25,17 +26,18 @@ Repository = "https://github.com/nikitatsym/gitea-mcp"
 
 [dependency-groups]
 dev = [
-    "mypy>=1.11",
-    "pytest>=9.0.2",
-    "ruff==0.17.4",
+    "mypy>=2.5",
+    "pytest>=9.2",
+    "ruff==0.17.8",
 ]
 
 [tool.mypy]
-python_version = "3.10"
-files = ["src/gitea_mcp"]
+python_version = "3.14"
+files = ["src/gitea_mcp", "codegen"]
 
 [tool.pytest.ini_options]
 markers = [
     "integration: requires a running Gitea instance (see scripts/bootstrap.py)",
 ]
 addopts = "-m 'not integration'"
+pythonpath = ["codegen"]

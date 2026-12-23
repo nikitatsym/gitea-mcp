@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 
-import httpx
+import httpx2
 import pytest
 from conftest import ADMIN_USER, AgentSimulator
 
@@ -65,7 +65,7 @@ def _api_post_as(token: str, path: str, payload: dict) -> dict:
     The MCP client is bound to one token, so acting as the second user has to
     happen over raw HTTP — same precedent as conftest.upload_generic_package.
     """
-    r = httpx.post(
+    r = httpx2.post(
         f"{os.environ['GITEA_URL']}/api/v1{path}",
         headers={"Authorization": f"token {token}"},
         json=payload,
@@ -81,7 +81,7 @@ def _upload_generic_package_as(token: str, owner: str, name: str) -> None:
     Gitea's package upload endpoint lives outside /api/v1 and has no MCP op;
     `list_packages` is what's under test here.
     """
-    r = httpx.put(
+    r = httpx2.put(
         f"{os.environ['GITEA_URL']}/api/packages/{owner}/generic/"
         f"{name}/{PACKAGE_VERSION}/payload.txt",
         headers={"Authorization": f"token {token}"},
@@ -121,7 +121,7 @@ def _upload_npm_package_as(token: str, owner: str, name: str) -> None:
     """
     tarball = _npm_tarball(name)
     digest = base64.b64encode(hashlib.sha512(tarball).digest()).decode()
-    r = httpx.put(
+    r = httpx2.put(
         f"{os.environ['GITEA_URL']}/api/packages/{owner}/npm/"
         f"{urllib.parse.quote(name, safe='')}",
         headers={"Authorization": f"token {token}"},
@@ -230,8 +230,8 @@ def _assert_marker_search(
 def _pr_numbers(agent: AgentSimulator, **params) -> list[int]:
     return [
         pr["number"]
-        for pr in agent.call(
-            "list_pull_requests", owner=ADMIN_USER, repo=PULLS_REPO, **params
+        for pr in agent.op(
+            "gitea_read", "RepoListPullRequests", owner=ADMIN_USER, repo=PULLS_REPO, **params
         )
     ]
 
@@ -327,12 +327,12 @@ def _repo_notifications(agent: AgentSimulator) -> list[dict]:
 
 def _drop_user(agent: AgentSimulator, username: str) -> None:
     if any(u["login"] == username for u in agent.call("search_users", query=username)):
-        agent.call("admin_delete_user", username=username, purge=True)
+        agent.op("gitea_admin_write", "AdminDeleteUser", username=username, purge=True)
 
 
 def _drop_repo(agent: AgentSimulator, name: str) -> None:
     full_name = f"{ADMIN_USER}/{name}"
-    if any(r["full_name"] == full_name for r in agent.call("search_repos", query=name)):
+    if any(r["full_name"] == full_name for r in agent.op("gitea_read", "RepoSearch", q=name)):
         agent.call("delete_repo", owner=ADMIN_USER, repo=name)
 
 
@@ -348,8 +348,8 @@ def alpha_token(agent: AgentSimulator) -> Iterator[str]:
     """
     for username, email in ((ALPHA, ALPHA_EMAIL), (BETA, BETA_EMAIL)):
         _drop_user(agent, username)
-        agent.call(
-            "admin_create_user",
+        agent.op(
+            "gitea_admin_write", "AdminCreateUser",
             username=username,
             email=email,
             password=USER_PASSWORD,
@@ -366,7 +366,7 @@ def alpha_token(agent: AgentSimulator) -> Iterator[str]:
     yield token
 
     for username in (ALPHA, BETA):
-        agent.call("admin_delete_user", username=username, purge=True)
+        agent.op("gitea_admin_write", "AdminDeleteUser", username=username, purge=True)
 
 
 @dataclass(frozen=True)
@@ -399,8 +399,8 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
     numbers: dict[str, int] = {}
     for tag in ("match", "plain", "closed"):
         branch = f"{PREFIX}-{tag}"
-        agent.call(
-            "create_file",
+        agent.op(
+            "gitea_write", "RepoCreateFile",
             owner=ADMIN_USER,
             repo=PULLS_REPO,
             filepath=f"{tag}.txt",
@@ -409,8 +409,8 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
             branch="main",
             new_branch=branch,
         )
-        numbers[tag] = agent.call(
-            "create_pull_request",
+        numbers[tag] = agent.op(
+            "gitea_write", "RepoCreatePullRequest",
             owner=ADMIN_USER,
             repo=PULLS_REPO,
             title=f"{PREFIX} {tag}",
@@ -539,8 +539,8 @@ def notifications(agent: AgentSimulator, alpha_token: str) -> Iterator[_Notifica
     # The PR needs a branch with a commit on it, and only testadmin's token is
     # wired into the MCP client; who *opens* the PR is what decides who gets
     # notified, so testadmin pushes the branch and ALPHA opens the PR.
-    agent.call(
-        "create_file",
+    agent.op(
+        "gitea_write", "RepoCreateFile",
         owner=ADMIN_USER,
         repo=NOTIFY_REPO,
         filepath="notify.txt",

@@ -1,24 +1,30 @@
-"""Gitea tool operations. All public functions are auto-registered as MCP tools."""
+"""Operations written by hand, for the endpoints that codegen/operations.toml does not have yet."""
 
-import asyncio
 import base64
 import io
 import json
-import logging
 import re
-import time
 import zipfile
 import zlib
-from contextvars import ContextVar
 from importlib.metadata import version as _pkg_version
 from typing import Annotated, Literal
 
-import httpx
+import httpx2
+from mcp_plinth import ROOT, APIError
 from pydantic import Field
 
-from .client import GiteaClient, GiteaError, ResponseTooLarge
+from .client import ResponseTooLarge
+from .core import (
+    get_client,
+    gitea_admin_read,
+    gitea_admin_write,
+    gitea_delete,
+    gitea_execute,
+    gitea_read,
+    gitea_write,
+    server,
+)
 from .prepare import (
-    attach_commit_author,
     build_payload,
     enforce_private,
     enforce_visibility,
@@ -34,30 +40,8 @@ from .prepare import (
     unwrap_response,
     validate_brief,
 )
-from .registry import ROOT, Group, op
-from .wait_registry import (
-    TERMINAL_STATUSES as _WAIT_TERMINAL,
-)
-from .wait_registry import (
-    WAIT_REGISTRY as _WAIT_REGISTRY,
-)
-from .wait_registry import (
-    WaitHandle as _WaitHandle,
-)
 
-# Set by a host that serves several Gitea instances from one process; the
-# module singleton is the single-instance path.
-client_var: ContextVar[GiteaClient | None] = ContextVar("gitea_client", default=None)
-_client: GiteaClient | None = None
-
-
-def get_client() -> GiteaClient:
-    global _client
-    if (bound := client_var.get()) is not None:
-        return bound
-    if _client is None:
-        _client = GiteaClient()
-    return _client
+op = server.op
 
 
 _PATH_PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -103,64 +87,6 @@ def _call(
         return unwrap_response(client.patch(formatted, json=payload))
     raise ValueError(f"Unsupported HTTP method {method!r}")
 
-
-# ── Groups ────────────────────────────────────────────────────────────────────
-
-# Operation names are `$`-placeholders resolved by `server._render_group_doc`;
-# the columns line up in the rendered doc, not in this source literal.
-_GROUP_USAGE = (
-    "\n\n"
-    "operation='$help'                        — list ops with parameter names + types.\n"
-    "operation='$help' params={'search':'X'}  — same, filtered to ops whose name contains X (case-insensitive).\n"
-    "operation='$schema'                      — JSON Schema for one op. params={'op': 'OpName'} or params={} to list op names.\n"
-    "operation='<OpName>' params={...}       — invoke. Params validated strictly: "
-    "unknown keys, wrong types, missing required → ValueError with field-level detail."
-)
-
-# ── Group policy ──────────────────────────────────────────────────────────
-#
-# Risk-graded scoping per the v2 MCP spec — agents choose a tool surface by
-# the kind of side effect, not the HTTP verb. Aligned with gitlab-mcp's
-# convention so a user moving between MCPs sees the same shape of names.
-#
-#   gitea_read         — GETs. Safe, read-only.
-#   gitea_write        — POST/PUT/PATCH that create or update resources
-#                        (issues, PRs, files, repos, labels, ...).
-#   gitea_execute      — action-trigger ops with real-world side effects
-#                        beyond CRUD: merging PRs, dispatching workflows,
-#                        retry/cancel/rerun, mirror sync. Promoted to a
-#                        separate surface so privilege boundaries can be
-#                        drawn at this level rather than per-tool.
-#   gitea_delete       — destructive DELETEs.
-#   gitea_admin_read   — admin-scope GETs (instance-wide visibility).
-#   gitea_admin_write  — admin-scope POST/PUT/PATCH/DELETE (and admin
-#                        actions like `admin_run_cron_job`). Admin actions
-#                        stay here rather than moving into gitea_execute
-#                        because the permission boundary matters more than
-#                        the verb.
-#
-# Token-issuance ops (`create_*_runner_token`) stay in gitea_write — they're
-# functionally similar to "create a resource", and clustering them with
-# `merge_pull_request` / `dispatch_workflow` would dilute the meaning of
-# gitea_execute.
-
-gitea_read = Group("gitea_read", "Gitea read operations — safe, GET-only." + _GROUP_USAGE)
-gitea_write = Group(
-    "gitea_write",
-    "Gitea write operations — create or update resources (POST/PUT/PATCH)." + _GROUP_USAGE,
-)
-gitea_execute = Group(
-    "gitea_execute",
-    "Gitea action triggers — merge PRs, dispatch workflows, and other "
-    "side-effecting actions beyond plain CRUD." + _GROUP_USAGE,
-)
-gitea_delete = Group("gitea_delete", "Gitea delete operations (DELETE) — destructive." + _GROUP_USAGE)
-gitea_admin_read = Group("gitea_admin_read", "Gitea admin read operations (GET /admin/*)." + _GROUP_USAGE)
-gitea_admin_write = Group(
-    "gitea_admin_write",
-    "Gitea admin write operations (POST/PUT/PATCH/DELETE /admin/*) and "
-    "admin-scope actions like running cron jobs." + _GROUP_USAGE,
-)
 
 # ── Shared parameter annotations ─────────────────────────────────────────────
 # One definition per parameter that repeats across create/edit twins, so the
@@ -348,7 +274,7 @@ def check_repo_starred(owner: str, repo: str):
 
     Membership check with no response body: Gitea answers 204 when the repo
     is starred and 404 when it is not. A returned {"status": "ok"} therefore
-    means starred; not-starred surfaces as a 404 GiteaError, not as False."""
+    means starred; not-starred surfaces as a 404 error, not as False."""
     return unwrap_response(get_client().get(f"/user/starred/{owner}/{repo}"))
 
 @op(gitea_read)
@@ -388,7 +314,7 @@ def check_my_following(username: str):
     Membership check with no response body: Gitea answers 204 when the
     current user follows `username` and 404 when it does not. A returned
     {"status": "ok"} therefore means "is followed"; not-followed surfaces as
-    a 404 GiteaError, not as False."""
+    a 404 error, not as False."""
     return unwrap_response(get_client().get(f"/user/following/{username}"))
 
 @op(gitea_read)
@@ -506,7 +432,7 @@ def check_user_blocked(username: str):
     Membership check with no response body: Gitea answers 204 when
     `username` is blocked and 404 when it is not. A returned
     {"status": "ok"} therefore means blocked; not-blocked surfaces as a 404
-    GiteaError, not as False."""
+    error, not as False."""
     return unwrap_response(get_client().get(f"/user/blocks/{username}"))
 
 @op(gitea_write)
@@ -548,21 +474,15 @@ def _basic_auth_request(method: str, path: str, username: str, password: str, js
     /users/{username}/tokens hard-requires basic auth (reqBasicOrRevProxyAuth
     in routers/api/v1/api.go) — the token-auth client cannot reach it.
     """
-    base = get_client()._base
-    r = httpx.request(
+    r = httpx2.request(
         method,
-        f"{base}/api/v1{path}",
+        f"{get_client().base_url}/api/v1{path}",
         auth=(username, password),
         json=json,
         timeout=30.0,
     )
     if r.status_code >= 400:
-        try:
-            body = r.json()
-        except ValueError:
-            # no-report: parse fallback for a non-JSON error body; the HTTP error raises below
-            body = r.text
-        raise GiteaError(r.status_code, method, path, body)
+        raise APIError(r.status_code, method, path, r.text)
     return r.json() if r.content else None
 
 
@@ -575,7 +495,7 @@ def _basic_auth_identity(username: str | None, password: str | None, scope: str)
     asks for a password. `scope` only shapes the error message - it is the
     instance, not this code, that enforces it.
     """
-    pwd = password or get_client()._token
+    pwd = password or get_client().token
     user = username
     if not user:
         user = (get_client().get("/user") or {}).get("login")
@@ -767,30 +687,6 @@ def verify_gpg_key(
 
 # ── Repositories ─────────────────────────────────────────────────────────────
 
-
-@op(gitea_read)
-def search_repos(
-    query: str,
-    topic: Annotated[bool | None, Field(description="True = match `query` against repository topic names instead of repo name/description.")] = None,
-    sort: Annotated[Literal["alpha", "created", "updated", "size", "id"] | None, Field(description="Sort field for results.")] = None,
-    order: Annotated[Literal["asc", "desc"] | None, Field(description="Sort direction.")] = None,
-    limit: Annotated[int | None, Field(description="Page size. Server default if omitted.")] = 20,
-    page: Annotated[int | None, Field(description="1-based page number.")] = None,
-    brief: Annotated[bool, Field(description="True (default) = compact slim view; False = full Gitea repo objects.")] = True,
-):
-    """Search for repositories by keyword.
-
-    brief (default True): compact view — full_name, description, language,
-    stars, issues count, default_branch, updated_at.
-    Set brief=False for full Gitea API response objects."""
-    params = build_payload(locals(), exclude=("brief",), rename={"query": "q"})
-    data = get_client().get("/repos/search", params=params)
-    if isinstance(data, dict) and "ok" in data and "data" in data:
-        data = data["data"]
-    if brief:
-        data = slim_repos(data)
-    return unwrap_response(data)
-
 @op(gitea_write)
 def create_repo(
     name: str,
@@ -843,29 +739,6 @@ def migrate_repo(
 def get_repo(owner: str, repo: str):
     """Get a repository by owner and name."""
     return unwrap_response(get_client().get(f"/repos/{owner}/{repo}"))
-
-@op(gitea_write)
-def edit_repo(
-    owner: str,
-    repo: str,
-    name: str | None = None,
-    description: str | None = None,
-    website: str | None = None,
-    private: bool | None = None,
-    has_issues: bool | None = None,
-    has_wiki: bool | None = None,
-    has_pull_requests: bool | None = None,
-    has_projects: bool | None = None,
-    has_releases: bool | None = None,
-    has_packages: bool | None = None,
-    has_actions: bool | None = None,
-    default_branch: str | None = None,
-    archived: bool | None = None,
-    template: Annotated[bool | None, Field(description="True = mark the repo as a template (usable by CreateRepoFromTemplate); False = plain repo.")] = None,
-):
-    """Edit a repository's properties."""
-    private = enforce_private(private)
-    return _call("PATCH", "/repos/{owner}/{repo}", locals())
 
 @op(gitea_delete)
 def delete_repo(owner: str, repo: str):
@@ -1398,114 +1271,6 @@ def delete_deploy_key(owner: str, repo: str, key_id: int):
 
 # ── Files and Content ────────────────────────────────────────────────────────
 
-
-@op(gitea_read)
-def get_file_content(
-    owner: str,
-    repo: str,
-    filepath: str,
-    ref: Annotated[str | None, Field(description="Branch / tag / commit SHA to read from. Defaults to the repo's default branch.")] = None,
-):
-    """Get the metadata and content of a file in a repository."""
-    return _call("GET", "/repos/{owner}/{repo}/contents/{filepath}", locals())
-
-@op(gitea_write)
-def create_file(
-    owner: str,
-    repo: str,
-    filepath: str,
-    content: Annotated[str, Field(description="File body as PLAINTEXT. The tool base64-encodes it for the API — do NOT pre-encode.")],
-    message: Annotated[str, Field(description="Git commit message for this change.")],
-    branch: Annotated[str | None, Field(description="Branch to commit on (HEAD advances to the new commit). Defaults to the repo's default branch.")] = None,
-    new_branch: Annotated[str | None, Field(description="If set, create this new branch from `branch` and commit there (PR-style flow). The base `branch` is left untouched.")] = None,
-    author_name: Annotated[str | None, Field(description="Override the git author name for this commit.")] = None,
-    author_email: Annotated[str | None, Field(description="Override the git author email for this commit.")] = None,
-):
-    """Create a new file in a repository. Content is provided as plain text and will be base64-encoded automatically."""
-    encoded = base64.b64encode(content.encode()).decode()
-    body: dict = {"content": encoded, "message": message}
-    if branch is not None:
-        body["branch"] = branch
-    if new_branch is not None:
-        body["new_branch"] = new_branch
-    attach_commit_author(body, author_name, author_email)
-    return unwrap_response(
-        get_client().post(f"/repos/{owner}/{repo}/contents/{filepath}", json=body)
-    )
-
-@op(gitea_write)
-def update_file(
-    owner: str,
-    repo: str,
-    filepath: str,
-    content: Annotated[str, Field(description="New file body as PLAINTEXT. The tool base64-encodes it for the API — do NOT pre-encode.")],
-    message: Annotated[str, Field(description="Git commit message for this change.")],
-    sha: Annotated[str, Field(description="Blob SHA of the existing file (optimistic concurrency). Fetch via get_file_content — the response's top-level `sha`.")],
-    branch: Annotated[str | None, Field(description="Branch to commit on (HEAD advances to the new commit). Defaults to the repo's default branch.")] = None,
-    new_branch: Annotated[str | None, Field(description="If set, create this new branch from `branch` and commit there (PR-style flow). The base `branch` is left untouched.")] = None,
-):
-    """Update an existing file in a repository. Content is provided as plain text and will be base64-encoded automatically. The sha of the existing file is required."""
-    encoded = base64.b64encode(content.encode()).decode()
-    body: dict = {"content": encoded, "message": message, "sha": sha}
-    if branch is not None:
-        body["branch"] = branch
-    if new_branch is not None:
-        body["new_branch"] = new_branch
-    return unwrap_response(
-        get_client().put(f"/repos/{owner}/{repo}/contents/{filepath}", json=body)
-    )
-
-@op(gitea_delete)
-def delete_file(
-    owner: str,
-    repo: str,
-    filepath: str,
-    message: Annotated[str, Field(description="Git commit message for the deletion.")],
-    sha: Annotated[str, Field(description="Blob SHA of the file to delete (optimistic concurrency). Fetch via get_file_content.")],
-    branch: Annotated[str | None, Field(description="Branch to commit the deletion on. Defaults to the repo's default branch.")] = None,
-):
-    """Delete a file in a repository. The sha of the file to delete is required."""
-    body: dict = {"message": message, "sha": sha}
-    if branch is not None:
-        body["branch"] = branch
-    return unwrap_response(
-        get_client()._json(
-            "DELETE", f"/repos/{owner}/{repo}/contents/{filepath}", json=body
-        )
-    )
-
-@op(gitea_read)
-def get_directory_content(
-    owner: str,
-    repo: str,
-    dirpath: Annotated[str, Field(description="Path inside the repo. Empty string = repo root.")] = "",
-    ref: Annotated[str | None, Field(description="Branch / tag / commit SHA to read from. Defaults to the repo's default branch.")] = None,
-):
-    """Get the contents of a directory in a repository."""
-    return _call("GET", "/repos/{owner}/{repo}/contents/{dirpath}", locals())
-
-@op(gitea_read)
-def get_raw_file(
-    owner: str,
-    repo: str,
-    filepath: str,
-    ref: Annotated[str | None, Field(description="Branch / tag / commit SHA to read from. Defaults to the repo's default branch.")] = None,
-):
-    """Get the raw content of a file in a repository."""
-    params = build_payload(locals(), exclude=("owner", "repo", "filepath"))
-    return get_client().get_text(
-        f"/repos/{owner}/{repo}/raw/{filepath}", params=params or None
-    )
-
-@op(gitea_read)
-def list_repo_root_contents(
-    owner: str,
-    repo: str,
-    ref: Annotated[str | None, Field(description="Branch / tag / commit SHA to list from. Defaults to the repo's default branch.")] = None,
-):
-    """Get the metadata of all the entries of the repository's root directory."""
-    return _call("GET", "/repos/{owner}/{repo}/contents", locals())
-
 @op(gitea_read)
 def get_contents_ext(
     owner: str,
@@ -1520,48 +1285,6 @@ def get_contents_ext(
     are only present when `includes` asks for 'file_content', and Gitea returns
     them base64-encoded (the entry's `encoding` field says so)."""
     return _call("GET", "/repos/{owner}/{repo}/contents-ext/{filepath}", locals())
-
-def _encoded_change_files(files: list[dict]) -> list[dict]:
-    """Base64-encode the plaintext `content` of each change_files operation."""
-    encoded = []
-    for entry in files:
-        item = dict(entry)
-        if item.get("content") is not None:
-            item["content"] = base64.b64encode(str(item["content"]).encode()).decode()
-        encoded.append(item)
-    return encoded
-
-@op(gitea_write)
-def change_files(
-    owner: str,
-    repo: str,
-    files: Annotated[list[dict], Field(description=(
-        "File operations to apply as ONE commit. Each item is a dict with keys: "
-        "`operation` (required) — one of 'create', 'update', 'upload', 'rename', 'delete'; "
-        "`path` (required) — path of the existing or new file; "
-        "`content` — file body as PLAINTEXT for create/update/upload; the tool base64-encodes it, do NOT pre-encode; "
-        "`sha` — blob SHA of the file that already exists, required for update/delete (from get_file_content); "
-        "`from_path` — the old path, required for 'rename'."
-    ))],
-    message: Annotated[str | None, Field(description="Git commit message for the whole batch. Gitea generates one if omitted.")] = None,
-    branch: Annotated[str | None, Field(description="Branch to commit on (HEAD advances to the new commit). Defaults to the repo's default branch.")] = None,
-    new_branch: Annotated[str | None, Field(description="If set, create this new branch from `branch` and commit there (PR-style flow). The base `branch` is left untouched.")] = None,
-    author_name: Annotated[str | None, Field(description="Override the git author name for this commit.")] = None,
-    author_email: Annotated[str | None, Field(description="Override the git author email for this commit.")] = None,
-    signoff: Annotated[bool | None, Field(description="True = append a Signed-off-by trailer by the committer to the commit message.")] = None,
-):
-    """Modify multiple files in a repository in a single commit. File contents are provided as plain text and will be base64-encoded automatically."""
-    body: dict = {"files": _encoded_change_files(files)}
-    if message is not None:
-        body["message"] = message
-    if branch is not None:
-        body["branch"] = branch
-    if new_branch is not None:
-        body["new_branch"] = new_branch
-    if signoff is not None:
-        body["signoff"] = signoff
-    attach_commit_author(body, author_name, author_email)
-    return unwrap_response(get_client().post(f"/repos/{owner}/{repo}/contents", json=body))
 
 @op(gitea_execute)
 def apply_diff_patch(
@@ -1630,7 +1353,7 @@ def get_files_contents_query(
 def get_blob(
     owner: str,
     repo: str,
-    sha: Annotated[str, Field(description="Blob SHA — NOT a commit SHA. Take it from get_file_content's `sha`, or a tree entry's `sha`.")],
+    sha: Annotated[str, Field(description="Blob SHA — NOT a commit SHA. Take it from RepoGetContents's `sha`, or a tree entry's `sha`.")],
 ):
     """Get the blob of a repository. Gitea returns `content` base64-encoded, with `encoding` naming the encoding used."""
     return _call("GET", "/repos/{owner}/{repo}/git/blobs/{sha}", locals())
@@ -1646,7 +1369,7 @@ def get_media_file(
 
     This endpoint serves application/octet-stream, so the bytes are returned
     BASE64-ENCODED as a string — an MCP result cannot carry raw bytes. Decode
-    before use. For text files prefer get_raw_file, which returns plain text."""
+    before use. For text files prefer RepoGetRawFile, which returns plain text."""
     params = build_payload(locals(), exclude=("owner", "repo", "filepath"))
     data = get_client().get_bytes(
         f"/repos/{owner}/{repo}/media/{filepath}", params=params or None
@@ -2246,44 +1969,6 @@ _IssuesBrief = Annotated[bool, Field(description=(
     "tag). False = full Gitea issue objects."
 ))]
 
-
-@op(gitea_read)
-def list_issues(
-    owner: str,
-    repo: str,
-    state: Annotated[Literal["open", "closed", "all"] | None, Field(description="Filter by issue state. Defaults to server default ('open').")] = None,
-    labels: Annotated[str | None, Field(description=(
-        "Filter by label NAMES (Gitea API quirk: read filter takes names, "
-        "write ops take label IDs). Comma-separated, e.g. 'bug,frontend'. "
-        "For write ops (create_issue, add_issue_labels, "
-        "replace_issue_labels) use integer IDs from list_repo_labels."
-    ))] = None,
-    milestone: Annotated[str | None, Field(description="Filter by milestone name OR comma-separated names. Use list_milestones to enumerate.")] = None,
-    assignee: Annotated[str | None, Field(description="Filter by assignee USERNAME (not user ID).")] = None,
-    type: Annotated[Literal["issues", "pulls"] | None, Field(description="'issues' = exclude PRs, 'pulls' = only PRs. Omit to include both.")] = None,
-    page: int | None = None,
-    limit: int | None = 20,
-    brief: _IssuesBrief = True,
-):
-    """List issues in a repository. Type can be 'issues' or 'pulls'."""
-    params: dict = {"limit": limit}
-    if state is not None:
-        params["state"] = state
-    if labels is not None:
-        params["labels"] = labels
-    if milestone is not None:
-        params["milestones"] = milestone
-    if assignee is not None:
-        params["assigned_by"] = assignee
-    if type is not None:
-        params["type"] = type
-    if page is not None:
-        params["page"] = page
-    data = get_client().get(f"/repos/{owner}/{repo}/issues", params=params)
-    if brief:
-        data = slim_issues(data)
-    return unwrap_response(data)
-
 @op(gitea_read)
 def list_pinned_issues(
     owner: str,
@@ -2432,7 +2117,7 @@ def check_issue_assignee(
     """Check whether a user may be assigned to an issue.
 
     Returns {'status': 'ok'} when the user exists and can be assigned (Gitea
-    answers 204); raises a 404 GiteaError when the user does not exist or
+    answers 204); raises a 404 error when the user does not exist or
     lacks read access to the repo. Worth calling before add_issue_assignees,
     which fails the whole request if any one username is unassignable."""
     return _call("GET", "/repos/{owner}/{repo}/issues/{index}/assignees/{assignee}", locals())
@@ -2567,32 +2252,6 @@ def replace_issue_labels(
     return unwrap_response(
         get_client().put(
             f"/repos/{owner}/{repo}/issues/{index}/labels", json={"labels": labels}
-        )
-    )
-
-@op(gitea_write)
-def set_issue_deadline(
-    owner: str,
-    repo: str,
-    index: int,
-    due_date: Annotated[str, Field(description="ISO-8601 timestamp, e.g. '2026-05-20T00:00:00Z'.")],
-):
-    """Set a deadline on an issue. due_date should be in ISO 8601 format."""
-    return unwrap_response(
-        get_client().post(
-            f"/repos/{owner}/{repo}/issues/{index}/deadline",
-            json={"due_date": due_date},
-        )
-    )
-
-@op(gitea_delete)
-def delete_issue_deadline(owner: str, repo: str, index: int):
-    """Remove a deadline from an issue."""
-    # Gitea has no DELETE on this path; POSTing a null due_date clears it.
-    return unwrap_response(
-        get_client().post(
-            f"/repos/{owner}/{repo}/issues/{index}/deadline",
-            json={"due_date": None},
         )
     )
 
@@ -3163,37 +2822,6 @@ def list_my_stopwatches():
 
 # ── Pull Requests ────────────────────────────────────────────────────────────
 
-
-@op(gitea_read)
-def list_pull_requests(
-    owner: str,
-    repo: str,
-    state: Annotated[Literal["open", "closed", "all"] | None, Field(description="Filter by PR state. Defaults to server default ('open').")] = None,
-    sort: Annotated[Literal["oldest", "recentupdate", "recentclose", "leastupdate", "mostcomment", "leastcomment", "priority"] | None, Field(description="Sort order for results. Omitted = server default (newest first). Gitea has no 'newest' value — it silently falls back to the default.")] = None,
-    milestone: Annotated[int | None, Field(description="Milestone integer ID from list_milestones (NOT the milestone title).")] = None,
-    labels: Annotated[list[int] | None, Field(description=(
-        "Label IDs (int64) from list_repo_labels — NOT names. "
-        "Calling list_repo_labels first to look up IDs is required."
-    ))] = None,
-    brief: Annotated[bool, Field(description="True (default) = compact slim view; False = full Gitea PR objects.")] = True,
-):
-    """List pull requests in a repository.
-
-    brief (default True): compact view — number, title, state, labels, assignees,
-    updated_at, and body summary extracted from a <brief>...</brief> tag.
-    If brief is null for a PR, use get_pull_request for full details or
-    edit the PR body to add <brief>short summary</brief> for convenient list views.
-    Set brief=False for full Gitea API response objects."""
-    params = build_payload(locals(), exclude=("owner", "repo", "brief", "labels"))
-    if labels is not None:
-        # collectionFormat=multi: repeated labels= params, each a bare int ID;
-        # a comma-joined value is a 500 (the issues endpoint is the CSV one).
-        params["labels"] = labels
-    data = get_client().paginate(f"/repos/{owner}/{repo}/pulls", params=params or None)
-    if brief:
-        data = slim_issues(data)
-    return unwrap_response(data)
-
 @op(gitea_read)
 def list_pinned_pull_requests(
     owner: str,
@@ -3232,21 +2860,6 @@ def get_pull_request_by_base_head(
     state (open, closed or merged); 404 when no PR connects the two branches.
     Use it to find the PR for a branch you just pushed without listing PRs."""
     return _call("GET", "/repos/{owner}/{repo}/pulls/{base}/{head}", locals())
-
-@op(gitea_write)
-def create_pull_request(
-    owner: str,
-    repo: str,
-    title: Annotated[str, Field(description="PR title shown in the UI and notifications.")],
-    head: Annotated[str, Field(description="Source branch — where the changes live. For cross-repo PRs use 'forkOwner:branch' (e.g. 'alice:feature-x').")],
-    base: Annotated[str, Field(description="Target branch — where to merge into (typically the default branch, e.g. 'main').")],
-    body: Annotated[str | None, Field(description="PR description as markdown.")] = None,
-    assignees: _Assignees = None,
-    milestone_id: _MilestoneId = None,
-    labels: _LabelIds = None,
-):
-    """Create a pull request."""
-    return _call("POST", "/repos/{owner}/{repo}/pulls", locals(), rename={"milestone_id": "milestone"})
 
 @op(gitea_write)
 def edit_pull_request(
@@ -3564,7 +3177,7 @@ def list_runs_for_workflow(
     page: _ActionPage = 1,
     brief: _ActionRunsBrief = True,
 ):
-    """List runs of one workflow (list_workflow_runs is the whole-repo equivalent).
+    """List runs of one workflow (GetWorkflowRuns is the whole-repo equivalent).
 
     brief (default True): compact view — id, title, status, conclusion,
     event, branch, sha, run_number, path, timestamps.
@@ -3594,25 +3207,6 @@ def dispatch_workflow(
             json=body,
         )
     )
-
-@op(gitea_read)
-def list_workflow_runs(
-    owner: str,
-    repo: str,
-    limit: _ActionLimit = 20,
-    page: _ActionPage = 1,
-    brief: _ActionRunsBrief = True,
-):
-    """List workflow runs for a repository.
-
-    brief (default True): compact view — id, title, status, conclusion,
-    event, branch, sha, run_number, path, timestamps.
-    Set brief=False for full Gitea API response objects."""
-    params: dict = {"limit": limit, "page": page}
-    data = get_client().get(f"/repos/{owner}/{repo}/actions/runs", params=params)
-    if brief:
-        data = slim_workflow_runs(data)
-    return unwrap_response(data)
 
 @op(gitea_read)
 def get_workflow_run(owner: str, repo: str, run_id: int):
@@ -3663,7 +3257,7 @@ def get_workflow_job_logs(
 def delete_workflow_run(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number). The run must already be finished — Gitea returns 400 for a run still in flight.")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number). The run must already be finished — Gitea returns 400 for a run still in flight.")],
 ):
     """Delete a finished workflow run and everything hanging off it (jobs, logs, artifacts)."""
     return _call("DELETE", "/repos/{owner}/{repo}/actions/runs/{run_id}", locals())
@@ -3672,7 +3266,7 @@ def delete_workflow_run(
 def get_workflow_run_attempt(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     attempt: Annotated[int, Field(description="Logical attempt number within the run, 1-based: 1 is the original run, 2 the first rerun, and so on. A run's `previous_attempt_url` names the attempt before the current one.")],
 ):
     """Get one attempt of a workflow run — the state of that run as of that rerun."""
@@ -3684,7 +3278,7 @@ def get_workflow_run_attempt(
 def list_workflow_run_attempt_jobs(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     attempt: Annotated[int, Field(description="Logical attempt number within the run, 1-based: 1 is the original run, 2 the first rerun, and so on.")],
     status: _ActionStatusFilter = None,
     limit: _ActionLimit = 20,
@@ -3735,7 +3329,7 @@ def list_workflow_jobs(
 def rerun_workflow_run(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
 ):
     """Rerun every job of a workflow run. Starts a new attempt; returns the compact run it queued."""
     return unwrap_response(slim_workflow_run(
@@ -3746,7 +3340,7 @@ def rerun_workflow_run(
 def rerun_failed_workflow_jobs(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
 ):
     """Rerun only the failed jobs of a workflow run.
 
@@ -3761,7 +3355,7 @@ def rerun_failed_workflow_jobs(
 def rerun_workflow_job(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     job_id: Annotated[int, Field(description="Job ID from list_workflow_run_jobs — must belong to `run_id`, otherwise Gitea returns 404.")],
 ):
     """Rerun one job of a workflow run. Returns the rerun job of the new attempt."""
@@ -3773,7 +3367,7 @@ def rerun_workflow_job(
 def cancel_workflow_run(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
 ):
     """Cancel a workflow run and all its unfinished jobs. Returns the compact run.
 
@@ -3788,7 +3382,7 @@ def cancel_workflow_run(
 def force_cancel_workflow_run(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
 ):
     """Force-cancel a workflow run that does not respond to cancel_workflow_run. Returns the compact run.
 
@@ -3803,7 +3397,7 @@ def force_cancel_workflow_run(
 def approve_workflow_run(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
 ):
     """Approve a workflow run that waits for approval (e.g. from a fork pull request), so its jobs start. Returns the compact run.
 
@@ -3855,7 +3449,7 @@ def _read_run_log_files(archive: bytes, where: str) -> list[tuple[str, str]]:
 def get_workflow_run_logs(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     tail: Annotated[int | None, Field(description="Per log file: return only the last N lines. Set to 0 (or null) for whole logs.")] = 100,
     filter: Annotated[str | None, Field(description="Case-insensitive Python regex; per log file, only matching lines are kept (e.g. 'error|fail|fatal'). Applied before `tail`.")] = None,
 ):
@@ -3897,7 +3491,7 @@ def list_action_artifacts(
 def list_workflow_run_artifacts(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="Internal run ID from list_workflow_runs (NOT run_number).")],
+    run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     name: Annotated[str | None, Field(description="Keep only artifacts with exactly this name (the `name:` of the upload-artifact step). Omitted = every artifact of the run.")] = None,
 ):
     """List the artifacts produced by one workflow run."""
@@ -4189,7 +3783,7 @@ def check_user_blocked_by_org(org: str, username: str):
 
     A membership-style check that answers with no body: blocked is 204
     (returned here as {"status": "ok"}), not blocked is 404, which surfaces
-    as a GiteaError. A 404 from this op is the negative answer, not a
+    as an error. A 404 from this op is the negative answer, not a
     missing org or user."""
     return unwrap_response(get_client().get(f"/orgs/{org}/blocks/{username}"))
 
@@ -5045,7 +4639,7 @@ def edit_wiki_page(
     owner: str,
     repo: str,
     page_name: str,
-    title: Annotated[str | None, Field(description="New wiki page title. Omit to keep the existing title.")] = None,
+    title: Annotated[str, Field(description="Wiki page title. Gitea needs it on every edit: pass the current one to keep it.")],
     content: Annotated[str | None, Field(description="Replacement page body as PLAINTEXT (typically Markdown). The tool base64-encodes it for the API — do NOT pre-encode.")] = None,
     message: Annotated[str | None, Field(description="Git commit message for the wiki commit. Defaults to a Gitea-generated message if omitted.")] = None,
 ):
@@ -5194,51 +4788,6 @@ def unlink_package(
 _BadgeSlugs = Annotated[list[str], Field(description="Badge SLUGS (the badge's short string key, e.g. ['contributor', 'early-adopter']) — NOT badge IDs or display names. Gitea wraps them in a {'badge_slugs': [...]} body; pass the bare list here. Existing slugs for a user come from admin_list_user_badges.")]
 _WorkflowStatusFilter = Annotated[Literal["pending", "queued", "in_progress", "failure", "success", "skipped"] | None, Field(description="Filter by run/job status. Omit for every status.")]
 
-
-@op(gitea_admin_read)
-def admin_list_users():
-    """List all users (admin only)."""
-    return unwrap_response(get_client().paginate("/admin/users"))
-
-@op(gitea_admin_write)
-def admin_create_user(
-    username: Annotated[str, Field(description="Login name for the new user (URL slug, unique on the instance).")],
-    email: Annotated[str, Field(description="Primary email address for the new user.")],
-    password: Annotated[str, Field(description="Initial password (subject to Gitea's password policy).")],
-    must_change_password: Annotated[bool | None, Field(description="True = force the user to set a new password on first login.")] = None,
-    login_name: Annotated[str | None, Field(description="External login name when the account is linked to an auth source. Defaults to `username` for local auth.")] = None,
-    send_notify: Annotated[bool | None, Field(description="True = email the new user about their account being created.")] = None,
-):
-    """Create a new user (admin only)."""
-    return _call("POST", "/admin/users", locals())
-
-@op(gitea_admin_write)
-def admin_edit_user(
-    username: str,
-    login_name: Annotated[str, Field(description="External login name; for local accounts pass the current username. Gitea requires it on every edit.")],
-    email: Annotated[str | None, Field(description="New primary email address.")] = None,
-    password: Annotated[str | None, Field(description="New password (subject to Gitea's password policy).")] = None,
-    must_change_password: Annotated[bool | None, Field(description="True = require the user to set a new password on next login.")] = None,
-    active: Annotated[bool | None, Field(description="False = deactivate the account (cannot log in).")] = None,
-    admin: Annotated[bool | None, Field(description="True = grant site-admin privileges; False = revoke.")] = None,
-    allow_git_hook: Annotated[bool | None, Field(description="True = allow this user to configure server-side git hooks on their repos.")] = None,
-    max_repo_creation: Annotated[int | None, Field(description="Per-user repo creation cap. -1 = unlimited.")] = None,
-    prohibit_login: Annotated[bool | None, Field(description="True = block this user from signing in (locks the account without deleting it).")] = None,
-):
-    """Edit a user's properties (admin only)."""
-    return _call("PATCH", "/admin/users/{username}", locals())
-
-@op(gitea_admin_write)
-def admin_delete_user(
-    username: str,
-    purge: Annotated[bool, Field(description="True = also delete the user's repositories, packages, and other owned resources. False = refuse deletion if the user still owns content.")] = False,
-):
-    """Delete a user (admin only). Set purge=True to also delete owned repos, etc."""
-    params: dict = {}
-    if purge:
-        params["purge"] = True
-    return unwrap_response(get_client().delete(f"/admin/users/{username}", params=params or None))
-
 @op(gitea_admin_read)
 def admin_list_orgs():
     """List all organizations (admin only)."""
@@ -5266,31 +4815,6 @@ def admin_run_cron_job(
     """Run a cron job by name (admin only)."""
     return unwrap_response(get_client().post(f"/admin/cron/{task_name}"))
 
-@op(gitea_admin_read)
-def admin_list_repos(
-    limit: Annotated[int | None, Field(description="Page size. Defaults to 50.")] = None,
-    page: Annotated[int | None, Field(description="1-based page number. When given, only that page is returned; omitted = walk every page.")] = None,
-    private: Annotated[bool | None, Field(description="Include private repos the token can see. Omitted = server default (true, private repos included). False = public repos only. This widens/narrows the listing; it is NOT a private-only filter.")] = None,
-):
-    """List every repository on the instance (admin only).
-
-    Gitea exposes no /admin/repos endpoint — this searches with the caller's
-    token, which for an admin covers all repos including private ones."""
-    page_size = limit or 50
-    result: list = []
-    current = page or 1
-    while True:
-        params: dict = {"limit": page_size, "page": current}
-        if private is not None:
-            params["private"] = private
-        data = get_client().get("/repos/search", params=params)
-        batch = data.get("data") or [] if isinstance(data, dict) else data
-        result.extend(batch)
-        if page is not None or len(batch) < page_size:
-            break
-        current += 1
-    return unwrap_response(result)
-
 @op(gitea_admin_write)
 def admin_create_org(
     username: Annotated[str, Field(description="Organization login (the new org's short name / URL slug). Not an existing user.")],
@@ -5315,19 +4839,6 @@ def admin_create_repo_for_user(
     """Create a repository for a user (admin only)."""
     private = enforce_private(private)
     return _call("POST", "/admin/users/{username}/repos", locals())
-
-@op(gitea_admin_write)
-def admin_rename_user(
-    username: str,
-    new_username: Annotated[str, Field(description="New login name (URL slug) for the user. Must be unique on the instance.")],
-):
-    """Rename a user (admin only)."""
-    return unwrap_response(
-        get_client().post(
-            f"/admin/users/{username}/rename",
-            json={"new_username": new_username},
-        )
-    )
 
 @op(gitea_admin_write)
 def admin_create_user_public_key(
@@ -5618,8 +5129,6 @@ def create_org_runner_token(org: str):
 # the org-level secrets/variables: same `/orgs/{org}/actions/*` prefix, same
 # org-admin permission boundary.
 
-
-
 @op(gitea_read)
 def list_org_workflow_jobs(
     org: str,
@@ -5873,7 +5382,7 @@ def render_markdown(
         body["Context"] = context
     if wiki is not None:
         body["Wiki"] = wiki
-    return get_client()._text("POST", "/markdown", json=body)
+    return get_client().request("POST", "/markdown", json=body).text
 
 @op(gitea_write)
 def render_markdown_raw(
@@ -5908,7 +5417,7 @@ def render_markup(
         body["FilePath"] = file_path
     if wiki is not None:
         body["Wiki"] = wiki
-    return get_client()._text("POST", "/markup", json=body)
+    return get_client().request("POST", "/markup", json=body).text
 
 @op(gitea_read)
 def search_topics(
@@ -6110,805 +5619,3 @@ def remove_pull_reviewers(
             json={"reviewers": reviewers},
         )
     )
-
-
-# ── Long-running waiters (Actions) ───────────────────────────────────────────
-#
-# The result dict is the source of truth; ctx progress/log are best-effort.
-# All wait ops live in gitea_read: a wait only ever GETs, and cancel stops
-# the local task, not the run. Pattern: mcp-server-v2 "Long-running waiters".
-
-
-_log_wait = logging.getLogger("gitea_mcp.wait")
-
-# One transient blip must not kill a minutes-long wait; fatal 4xx never heal.
-_MAX_POLL_FAILURES_DEFAULT = 3
-# Bounds orphan background waits (e.g. run stuck `waiting` with no runner).
-_MAX_LIFETIME_DEFAULT = 7200.0
-
-_TERMINAL_LOG_LEVEL: dict = {
-    "success": "info",
-    "failure": "error",
-    "cancelled": "warning",
-    "skipped": "warning",
-    "completed": "info",
-    "blocked": "info",
-}
-
-
-def _wait_result(
-    payload_key: str, payload, status, terminated, elapsed_final,
-    polls, poll_failures, last_poll_error,
-) -> dict:
-    result: dict = {
-        payload_key: payload,
-        "status": status,
-        "terminated": terminated,
-        "timed_out": not terminated,
-        "elapsed_seconds": round(elapsed_final, 2),
-        "polls": polls,
-    }
-    if poll_failures:
-        result["poll_failures"] = poll_failures
-        result["last_poll_error"] = last_poll_error
-    return result
-
-
-async def _emit_wait_summary(
-    ctx, label: str, status, terminated: bool, timeout, polls, elapsed_final,
-) -> None:
-    if terminated:
-        level = _TERMINAL_LOG_LEVEL.get(status or "", "info")
-        await _emit_log(
-            ctx, level,
-            f"{label} finished with status={status} "
-            f"after {polls} polls in {elapsed_final:.1f}s",
-        )
-    else:
-        await _emit_log(
-            ctx, "warning",
-            f"{label} did not reach a terminal status "
-            f"in {timeout}s (last status={status}, polls={polls})",
-        )
-
-
-def _poll_error_is_fatal(e: Exception) -> bool:
-    """4xx (except 429) won't heal on retry; everything else is budgeted."""
-    return (
-        isinstance(e, GiteaError)
-        and 400 <= e.status < 500
-        and e.status != 429
-    )
-
-
-def _effective_status(payload) -> str | None:
-    """Raw status while running; the conclusion once status == completed."""
-    if not isinstance(payload, dict):
-        return None
-    status = payload.get("status")
-    conclusion = payload.get("conclusion")
-    if status == "completed" and conclusion:
-        return conclusion
-    return status
-
-
-async def _emit_progress(ctx, progress: float, total, message: str) -> None:
-    """Best-effort progress emit - never breaks polling on transport errors."""
-    if ctx is None:
-        return
-    try:
-        await ctx.report_progress(progress=progress, total=total, message=message)
-    except Exception:  # noqa: BLE001 - progress is best-effort, never fatal
-        # no-report: MCP progress is decoration, logged at debug; must not abort the wait
-        _log_wait.debug("report_progress failed", exc_info=True)
-
-
-async def _emit_log(ctx, level: str, message: str) -> None:
-    """Best-effort log emit - never breaks polling on transport errors."""
-    if ctx is None:
-        return
-    try:
-        await ctx.log(level=level, message=message)
-    except Exception:  # noqa: BLE001 - log notifications are best-effort
-        # no-report: MCP log notification is decoration, logged at debug; must not abort the wait
-        _log_wait.debug("ctx.log failed", exc_info=True)
-
-
-def _fetch_run_slim(owner: str, repo: str, run_id: int) -> dict:
-    return slim_workflow_run(
-        get_client().get(f"/repos/{owner}/{repo}/actions/runs/{run_id}")
-    )
-
-
-def _fetch_job_slim(owner: str, repo: str, job_id: int) -> dict:
-    return slim_job(
-        get_client().get(f"/repos/{owner}/{repo}/actions/jobs/{job_id}")
-    )
-
-
-def _fetch_run_jobs_slim(owner: str, repo: str, run_id: int) -> list:
-    jobs = slim_jobs(
-        get_client().get(f"/repos/{owner}/{repo}/actions/runs/{run_id}/jobs")
-    )
-    return jobs if isinstance(jobs, list) else []
-
-
-def _job_log_tail(owner: str, repo: str, job_id: int, tail: int) -> dict:
-    """Trailing job log with truncation metadata."""
-    text = get_client().get_text(f"/repos/{owner}/{repo}/actions/jobs/{job_id}/logs")
-    lines = text.splitlines()
-    total = len(lines)
-    if tail and tail > 0:
-        lines = lines[-tail:]
-    return {
-        "text": "\n".join(lines),
-        "total_lines": total,
-        "tail": tail,
-        "truncated": total > len(lines),
-    }
-
-
-def _job_failed(job: dict) -> bool:
-    return (job.get("conclusion") or job.get("status")) == "failure"
-
-
-def _fetch_failed_job_logs(owner: str, repo: str, jobs: list, log_tail: int) -> dict:
-    """Trace tails per failed job; per-job errors absorbed into the entry."""
-    out: dict = {}
-    for j in jobs:
-        if not isinstance(j, dict) or not _job_failed(j):
-            continue
-        jid = j.get("id")
-        if jid is None:
-            continue
-        try:
-            out[jid] = _job_log_tail(owner, repo, jid, log_tail)
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
-            # no-report: the error is returned as this job's log content
-            out[jid] = {"error": f"failed to fetch log: {e}"}
-    return out
-
-
-@op(gitea_read)
-async def workflow_runs_wait(
-    owner: str,
-    repo: str,
-    run_id: int,
-    timeout: Annotated[float, Field(description="Max seconds to wait for a terminal status.")] = 600.0,
-    interval: Annotated[float, Field(description="Seconds between polls. Lower = faster reaction, more API calls.")] = 5.0,
-    max_poll_failures: Annotated[int, Field(description="Consecutive transient poll failures (network errors, 5xx, 429) tolerated before the wait fails. Other 4xx errors fail immediately.")] = _MAX_POLL_FAILURES_DEFAULT,
-    include_jobs: Annotated[bool, Field(description="When terminated, include the run's jobs in the response.")] = True,
-    include_failed_logs: Annotated[bool, Field(description="When include_jobs is true, also attach the trailing log of every failed job.")] = True,
-    log_tail: Annotated[int, Field(description="Number of trailing log lines to attach per failed job.")] = 100,
-    ctx=None,
-):
-    """Block until a workflow run reaches a terminal status.
-
-    Holds the MCP tool call open for the whole wait (up to `timeout`
-    seconds). If the agent should stay free to do other work during a long
-    CI run, use `workflow_runs_wait_start` + `workflow_runs_wait_poll
-    (max_block=...)` instead - same data, no long-held call.
-
-    Polls the run every `interval` seconds. Status reported is the
-    "effective" one: Gitea's `conclusion` once the run completes, the raw
-    `status` before that. Terminal: success, failure, cancelled, skipped,
-    completed, blocked (blocked = approval gate; it will not change without
-    an external approval). Transient poll failures (network errors, 5xx,
-    429) are tolerated up to `max_poll_failures` consecutive misses; other
-    4xx errors raise immediately. HTTP runs in a worker thread, so
-    concurrent tool calls are not stalled by a slow Gitea response.
-
-    Returns a dict:
-      run               slim workflow-run payload at the last poll
-      status            effective terminal status (or last seen on timeout)
-      terminated        True if a terminal status was reached
-      timed_out         True if `timeout` expired first
-      elapsed_seconds   wall-clock duration of the wait
-      polls             number of API calls made (incl. failed)
-      poll_failures     present when > 0: count of failed polls
-      last_poll_error   present alongside poll_failures: last failure text
-      jobs              list (when include_jobs=True) of slim jobs
-      failed_logs       dict[job_id, log] (when include_failed_logs=True)
-      enrichment_error  present if the post-wait jobs/log fetch failed
-    """
-    _blocking_wait_validate(timeout, interval, max_poll_failures, log_tail)
-
-    start = time.monotonic()
-    previous_status: str | None = None
-    run: dict = {}
-    status: str | None = None
-    polls = 0
-    poll_failures = 0
-    consecutive_failures = 0
-    last_poll_error: str | None = None
-    terminated = False
-
-    while True:
-        elapsed = time.monotonic() - start
-        try:
-            run = await asyncio.to_thread(_fetch_run_slim, owner, repo, run_id)
-        except Exception as e:
-            # no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
-            polls += 1
-            poll_failures += 1
-            consecutive_failures += 1
-            last_poll_error = str(e)
-            if _poll_error_is_fatal(e) or consecutive_failures >= max_poll_failures:
-                raise
-            await _emit_log(
-                ctx, "warning",
-                f"run #{run_id}: poll failed "
-                f"({consecutive_failures}/{max_poll_failures} consecutive), retrying: {e}",
-            )
-            if elapsed + interval >= timeout:
-                break
-            await asyncio.sleep(interval)
-            continue
-        polls += 1
-        consecutive_failures = 0
-        status = _effective_status(run)
-
-        if status != previous_status:
-            await _emit_progress(
-                ctx, progress=elapsed, total=timeout,
-                message=f"run #{run_id} status: {status}",
-            )
-            if previous_status is None:
-                await _emit_log(
-                    ctx, "info", f"run #{run_id}: starting wait (status={status})",
-                )
-            else:
-                await _emit_log(
-                    ctx, "info", f"run #{run_id}: {previous_status} -> {status}",
-                )
-            previous_status = status
-
-        if status in _WAIT_TERMINAL:
-            terminated = True
-            break
-
-        if elapsed + interval >= timeout:
-            break
-
-        await asyncio.sleep(interval)
-
-    elapsed_final = time.monotonic() - start
-    result = _wait_result(
-        "run", run, status, terminated, elapsed_final,
-        polls, poll_failures, last_poll_error,
-    )
-    await _emit_wait_summary(
-        ctx, f"run #{run_id}", status, terminated, timeout, polls, elapsed_final,
-    )
-
-    if include_jobs:
-        # A blip here must not discard a wait that already completed -
-        # absorb and report instead of raising away minutes of progress.
-        try:
-            jobs = await asyncio.to_thread(_fetch_run_jobs_slim, owner, repo, run_id)
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
-            # no-report: returned to the caller as enrichment_error on a finished wait
-            result["enrichment_error"] = f"failed to fetch jobs: {e}"
-            jobs = None
-        if jobs is not None:
-            result["jobs"] = jobs
-            if include_failed_logs:
-                failed_logs = await asyncio.to_thread(
-                    _fetch_failed_job_logs, owner, repo, jobs, log_tail
-                )
-                result["failed_logs"] = failed_logs
-                if failed_logs:
-                    await _emit_log(
-                        ctx, "error",
-                        f"run #{run_id}: {len(failed_logs)} failed job(s); "
-                        f"trailing log attached (tail={log_tail})",
-                    )
-
-    return result
-
-
-@op(gitea_read)
-async def workflow_jobs_wait(
-    owner: str,
-    repo: str,
-    job_id: int,
-    timeout: Annotated[float, Field(description="Max seconds to wait for a terminal status.")] = 600.0,
-    interval: Annotated[float, Field(description="Seconds between polls. Lower = faster reaction, more API calls.")] = 5.0,
-    max_poll_failures: Annotated[int, Field(description="Consecutive transient poll failures (network errors, 5xx, 429) tolerated before the wait fails. Other 4xx errors fail immediately.")] = _MAX_POLL_FAILURES_DEFAULT,
-    include_log: Annotated[bool, Field(description="Include the job's trailing log in the response when terminated.")] = True,
-    log_tail: Annotated[int, Field(description="Number of trailing log lines to attach (used when include_log is true).")] = 100,
-    ctx=None,
-):
-    """Block until a workflow job reaches a terminal status.
-
-    Holds the MCP tool call open for the whole wait (up to `timeout`
-    seconds). If the agent should stay free to do other work, use
-    `workflow_jobs_wait_start` + `workflow_jobs_wait_poll(max_block=...)`.
-
-    Same semantics as workflow_runs_wait (effective status, terminal set,
-    transient-failure budget); see its docstring. Returns a dict with `job`
-    instead of `run` and, when include_log=True, a structured `log`
-    ({text, total_lines, tail, truncated}).
-    """
-    _blocking_wait_validate(timeout, interval, max_poll_failures, log_tail)
-
-    start = time.monotonic()
-    previous_status: str | None = None
-    job: dict = {}
-    status: str | None = None
-    polls = 0
-    poll_failures = 0
-    consecutive_failures = 0
-    last_poll_error: str | None = None
-    terminated = False
-
-    while True:
-        elapsed = time.monotonic() - start
-        try:
-            job = await asyncio.to_thread(_fetch_job_slim, owner, repo, job_id)
-        except Exception as e:
-            # no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
-            polls += 1
-            poll_failures += 1
-            consecutive_failures += 1
-            last_poll_error = str(e)
-            if _poll_error_is_fatal(e) or consecutive_failures >= max_poll_failures:
-                raise
-            await _emit_log(
-                ctx, "warning",
-                f"job #{job_id}: poll failed "
-                f"({consecutive_failures}/{max_poll_failures} consecutive), retrying: {e}",
-            )
-            if elapsed + interval >= timeout:
-                break
-            await asyncio.sleep(interval)
-            continue
-        polls += 1
-        consecutive_failures = 0
-        status = _effective_status(job)
-
-        if status != previous_status:
-            await _emit_progress(
-                ctx, progress=elapsed, total=timeout,
-                message=f"job #{job_id} status: {status}",
-            )
-            if previous_status is None:
-                await _emit_log(
-                    ctx, "info", f"job #{job_id}: starting wait (status={status})",
-                )
-            else:
-                await _emit_log(
-                    ctx, "info", f"job #{job_id}: {previous_status} -> {status}",
-                )
-            previous_status = status
-
-        if status in _WAIT_TERMINAL:
-            terminated = True
-            break
-
-        if elapsed + interval >= timeout:
-            break
-
-        await asyncio.sleep(interval)
-
-    elapsed_final = time.monotonic() - start
-    result = _wait_result(
-        "job", job, status, terminated, elapsed_final,
-        polls, poll_failures, last_poll_error,
-    )
-    await _emit_wait_summary(
-        ctx, f"job #{job_id}", status, terminated, timeout, polls, elapsed_final,
-    )
-
-    if include_log:
-        try:
-            result["log"] = await asyncio.to_thread(
-                _job_log_tail, owner, repo, job_id, log_tail
-            )
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
-            # no-report: the error is returned as the log content of a finished wait
-            result["log"] = {"error": f"failed to fetch log: {e}"}
-
-    return result
-
-
-# ── Non-blocking wait tools (start / poll / cancel) ──────────────────────────
-#
-# start returns wait_id immediately (background task), poll reads the
-# snapshot (max_block waits on an event), cancel stops the polling task
-# only. Each wait is also an MCP resource at gitea://waits/{wait_id}.
-
-
-async def _do_run_poll(handle: _WaitHandle) -> bool:
-    """One run poll; True if terminal. HTTP in a worker thread, handle
-    mutated back on the loop (single-writer)."""
-    payload = await asyncio.to_thread(
-        _fetch_run_slim, handle.owner, handle.repo, handle.target_id
-    )
-    handle.polls += 1
-    handle.last_payload = payload
-    handle.record_transition(_effective_status(payload))
-    return handle.status in _WAIT_TERMINAL
-
-
-async def _do_job_poll(handle: _WaitHandle) -> bool:
-    """One job poll. Updates handle, returns True if terminal."""
-    payload = await asyncio.to_thread(
-        _fetch_job_slim, handle.owner, handle.repo, handle.target_id
-    )
-    handle.polls += 1
-    handle.last_payload = payload
-    handle.record_transition(_effective_status(payload))
-    return handle.status in _WAIT_TERMINAL
-
-
-async def _enrich_run_final(handle: _WaitHandle) -> None:
-    """Attach jobs (+ failed-job logs) to final_extras after terminal."""
-    opts = handle.options
-    if not opts.get("include_jobs", True):
-        return
-    jobs = await asyncio.to_thread(
-        _fetch_run_jobs_slim, handle.owner, handle.repo, handle.target_id
-    )
-    handle.final_extras["jobs"] = jobs
-    if opts.get("include_failed_logs", True):
-        handle.final_extras["failed_logs"] = await asyncio.to_thread(
-            _fetch_failed_job_logs,
-            handle.owner, handle.repo, jobs, opts.get("log_tail", 100),
-        )
-
-
-async def _enrich_job_final(handle: _WaitHandle) -> None:
-    """Attach trailing job log to final_extras when include_log is set."""
-    opts = handle.options
-    if not opts.get("include_log", True):
-        return
-    try:
-        handle.final_extras["log"] = await asyncio.to_thread(
-            _job_log_tail,
-            handle.owner, handle.repo, handle.target_id, opts.get("log_tail", 100),
-        )
-    except Exception as e:  # noqa: BLE001 - surface as content, not abort
-        # no-report: the error is returned as the log content of the final snapshot
-        handle.final_extras["log"] = {"error": f"failed to fetch log: {e}"}
-
-
-async def _wait_loop(handle: _WaitHandle, do_poll, enrich_final) -> None:
-    """Shared background loop: budgeted transient failures, max_lifetime
-    cap, enrichment once terminal."""
-    interval = handle.options["interval"]
-    max_failures = handle.options.get("max_poll_failures", _MAX_POLL_FAILURES_DEFAULT)
-    max_lifetime = handle.options.get("max_lifetime", _MAX_LIFETIME_DEFAULT)
-    consecutive_failures = 0
-    try:
-        while True:
-            await asyncio.sleep(interval)
-            if max_lifetime > 0 and (time.time() - handle.started_at) >= max_lifetime:
-                handle.mark_timed_out(
-                    f"exceeded max_lifetime {max_lifetime:g}s without reaching "
-                    f"a terminal status (last status={handle.status})"
-                )
-                return
-            try:
-                terminal = await do_poll(handle)
-            except Exception as e:  # noqa: BLE001 - classified below
-                # no-report: budgeted transient retry; record_poll_failure puts it in the snapshot
-                consecutive_failures += 1
-                handle.record_poll_failure(str(e))
-                if _poll_error_is_fatal(e) or consecutive_failures >= max_failures:
-                    suffix = (
-                        f" ({consecutive_failures} consecutive failures)"
-                        if consecutive_failures > 1 else ""
-                    )
-                    handle.mark_terminated(error=f"poll failed: {e}{suffix}")
-                    return
-                continue
-            consecutive_failures = 0
-            if terminal:
-                try:
-                    await enrich_final(handle)
-                except Exception as e:  # noqa: BLE001 - enrichment is best-effort
-                    # no-report: recorded in the snapshot as enrichment_error
-                    handle.final_extras["enrichment_error"] = str(e)
-                handle.mark_terminated()
-                return
-    except asyncio.CancelledError:
-        # no-report: our own cancel path, re-raised below after recording it
-        handle.mark_terminated(error="cancelled")
-        raise
-
-
-async def _wait_start_snapshot(handle: _WaitHandle, do_poll, enrich_final, loop_fn):
-    """First poll inline, then either finish or spawn the background loop.
-
-    An already-terminal target never gets a task, so `wait_start` on a finished
-    run answers with the full enriched snapshot straight away.
-    """
-    try:
-        terminal = await do_poll(handle)
-    except Exception as e:  # noqa: BLE001 - reported via snapshot
-        # no-report: reported to the caller in snapshot["error"] instead of raising
-        handle.mark_terminated(error=f"initial poll failed: {e}")
-        return handle.snapshot()
-
-    if terminal:
-        try:
-            await enrich_final(handle)
-        except Exception as e:  # noqa: BLE001 - enrichment is best-effort
-            # no-report: recorded in the snapshot as enrichment_error
-            handle.final_extras["enrichment_error"] = str(e)
-        handle.mark_terminated()
-        return handle.snapshot()
-
-    handle.task = asyncio.create_task(loop_fn(handle))
-    return handle.snapshot()
-
-
-async def _await_terminal_or_timeout(handle: _WaitHandle, max_block: float) -> dict:
-    """Snapshot, optionally after blocking up to `max_block` for terminal.
-
-    `asyncio.wait` rather than `wait_for` so exhausting `max_block` is a normal
-    return with timed_out=True instead of an exception on the read path.
-    """
-    if max_block > 0 and not handle.done_event.is_set():
-        waiter = asyncio.ensure_future(handle.done_event.wait())
-        done, pending = await asyncio.wait({waiter}, timeout=max_block)
-        for task in pending:
-            task.cancel()
-        if not done:
-            snap = handle.snapshot()
-            snap["timed_out"] = True
-            return snap
-    return handle.snapshot()
-
-
-async def _run_loop(handle: _WaitHandle) -> None:
-    await _wait_loop(handle, _do_run_poll, _enrich_run_final)
-
-
-async def _job_loop(handle: _WaitHandle) -> None:
-    await _wait_loop(handle, _do_job_poll, _enrich_job_final)
-
-
-async def _cancel_handle(handle: _WaitHandle) -> None:
-    """Cancel the polling task and make sure the handle ends up terminal.
-
-    The loop's own CancelledError handler normally records the cancel, but a
-    cancel can land before its first await; and the task may already be dying
-    of a real error, which must be reported as that error rather than being
-    relabelled "cancelled".
-    """
-    task = handle.task
-    if task is not None and not task.done():
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            # no-report: the expected outcome of the cancel we just issued
-            pass
-        except Exception as e:  # noqa: BLE001 - the task died of its own error
-            # no-report: recorded on the handle so the snapshot names the real failure
-            if not handle.done_event.is_set():
-                handle.mark_terminated(error=f"wait task failed: {e}")
-            return
-    if not handle.done_event.is_set():
-        handle.mark_terminated(error="cancelled")
-
-
-def _require_handle(wait_id: str, expected_kind: str) -> _WaitHandle:
-    handle = _WAIT_REGISTRY.get(wait_id)
-    if handle is None:
-        raise ValueError(
-            f"Unknown wait_id: {wait_id!r}. Use WaitsList to enumerate "
-            "active or recently-finished waits."
-        )
-    if handle.kind != expected_kind:
-        raise ValueError(
-            f"wait_id {wait_id!r} is a {handle.kind} wait, not {expected_kind}. "
-            f"Use the matching *_wait_poll / *_wait_cancel operation."
-        )
-    return handle
-
-
-def _poll_options_validate(interval, max_poll_failures, log_tail):
-    if interval <= 0:
-        raise ValueError(f"interval must be > 0, got {interval}")
-    if max_poll_failures < 1:
-        raise ValueError(f"max_poll_failures must be >= 1, got {max_poll_failures}")
-    if log_tail < 0:
-        raise ValueError(f"log_tail must be >= 0, got {log_tail}")
-
-
-def _start_options_validate(interval, max_poll_failures, max_lifetime, log_tail):
-    _poll_options_validate(interval, max_poll_failures, log_tail)
-    if max_lifetime < 0:
-        raise ValueError(f"max_lifetime must be >= 0, got {max_lifetime}")
-
-
-def _blocking_wait_validate(timeout, interval, max_poll_failures, log_tail):
-    if timeout <= 0:
-        raise ValueError(f"timeout must be > 0, got {timeout}")
-    _poll_options_validate(interval, max_poll_failures, log_tail)
-
-
-@op(gitea_read)
-async def workflow_runs_wait_start(
-    owner: str,
-    repo: str,
-    run_id: int,
-    interval: Annotated[float, Field(description="Seconds between background polls. Lower = faster reaction, more API calls.")] = 5.0,
-    max_poll_failures: Annotated[int, Field(description="Consecutive transient poll failures (network errors, 5xx, 429) tolerated by the background loop before the wait errors out. Other 4xx errors fail immediately.")] = _MAX_POLL_FAILURES_DEFAULT,
-    max_lifetime: Annotated[float, Field(description="Hard cap in seconds on the background wait's total runtime; when exceeded the wait stops with timed_out=True. 0 disables the cap.")] = _MAX_LIFETIME_DEFAULT,
-    include_jobs: Annotated[bool, Field(description="When the run terminates, attach the slim jobs list to the final snapshot.")] = True,
-    include_failed_logs: Annotated[bool, Field(description="When include_jobs is true, also attach trailing logs of failed jobs.")] = True,
-    log_tail: Annotated[int, Field(description="Number of trailing log lines to attach per failed job.")] = 100,
-):
-    """Start a non-blocking wait for a workflow run to reach a terminal status.
-
-    Returns a `wait_id` + snapshot immediately so the agent stays
-    unblocked. The first poll runs inline so the snapshot carries real
-    status (and fails fast on a wrong ID / no access); if the run is
-    already terminal, no background task is spawned and the snapshot
-    includes full enrichment.
-
-    Observe with `workflow_runs_wait_poll(wait_id, max_block=...)` or read
-    the resource at `gitea://waits/{wait_id}`. Stop with
-    `workflow_runs_wait_cancel(wait_id)` - that stops the polling task,
-    NOT the workflow run.
-
-    Returns the same snapshot shape as `workflow_runs_wait_poll`.
-    """
-    _start_options_validate(interval, max_poll_failures, max_lifetime, log_tail)
-    _WAIT_REGISTRY.reap_old()
-
-    options = {
-        "interval": interval,
-        "max_poll_failures": max_poll_failures,
-        "max_lifetime": max_lifetime,
-        "include_jobs": include_jobs,
-        "include_failed_logs": include_failed_logs,
-        "log_tail": log_tail,
-    }
-    handle = _WAIT_REGISTRY.new_handle("run", owner, repo, run_id, options)
-    return await _wait_start_snapshot(
-        handle, _do_run_poll, _enrich_run_final, _run_loop,
-    )
-
-
-@op(gitea_read)
-async def workflow_runs_wait_poll(
-    wait_id: str,
-    max_block: Annotated[float, Field(description="If > 0 and the wait is still in flight, block up to this many seconds waiting for the terminal event. 0 (default) returns the current snapshot immediately.")] = 0.0,
-):
-    """Read the current snapshot of a workflow-run wait.
-
-    With `max_block=0` (default) this is non-blocking. With `max_block > 0`
-    it waits up to that many seconds for the wait to terminate, using an
-    asyncio.Event under the hood so the caller doesn't spin.
-
-    Snapshot fields: wait_id, resource_uri, kind, owner, repo, run_id,
-    status (effective: conclusion once completed), terminated, timed_out
-    (True if this poll's max_block elapsed before terminal, or the wait
-    gave up after max_lifetime - then `error` is set too), polls,
-    poll_failures + last_poll_error (when failures happened), transitions,
-    run (latest slim payload), started_at / ended_at / elapsed_seconds,
-    jobs / failed_logs (only when terminated), error.
-    """
-    if max_block < 0:
-        raise ValueError(f"max_block must be >= 0, got {max_block}")
-    handle = _require_handle(wait_id, expected_kind="run")
-    return await _await_terminal_or_timeout(handle, max_block)
-
-
-@op(gitea_read)
-async def workflow_runs_wait_cancel(wait_id: str):
-    """Cancel a workflow-run wait. The snapshot remains readable; error="cancelled".
-
-    Idempotent on an already-terminal wait. Cancellation only stops the
-    background polling task; it does NOT cancel the workflow run itself.
-    """
-    handle = _require_handle(wait_id, expected_kind="run")
-    if handle.done_event.is_set():
-        return handle.snapshot()
-    await _cancel_handle(handle)
-    return handle.snapshot()
-
-
-@op(gitea_read)
-async def workflow_jobs_wait_start(
-    owner: str,
-    repo: str,
-    job_id: int,
-    interval: Annotated[float, Field(description="Seconds between background polls.")] = 5.0,
-    max_poll_failures: Annotated[int, Field(description="Consecutive transient poll failures tolerated by the background loop before the wait errors out. Other 4xx errors fail immediately.")] = _MAX_POLL_FAILURES_DEFAULT,
-    max_lifetime: Annotated[float, Field(description="Hard cap in seconds on the background wait's total runtime; when exceeded the wait stops with timed_out=True. 0 disables the cap.")] = _MAX_LIFETIME_DEFAULT,
-    include_log: Annotated[bool, Field(description="On termination, attach the job's trailing log to the final snapshot.")] = True,
-    log_tail: Annotated[int, Field(description="Number of trailing log lines to attach.")] = 100,
-):
-    """Start a non-blocking wait for a workflow job to reach a terminal status.
-
-    Returns a handle immediately. See `workflow_runs_wait_start` for the
-    same pattern (including `max_poll_failures` / `max_lifetime`); observe
-    with `workflow_jobs_wait_poll(wait_id, max_block=...)` or read the
-    resource at `gitea://waits/{wait_id}`.
-    """
-    _start_options_validate(interval, max_poll_failures, max_lifetime, log_tail)
-    _WAIT_REGISTRY.reap_old()
-
-    options = {
-        "interval": interval,
-        "max_poll_failures": max_poll_failures,
-        "max_lifetime": max_lifetime,
-        "include_log": include_log,
-        "log_tail": log_tail,
-    }
-    handle = _WAIT_REGISTRY.new_handle("job", owner, repo, job_id, options)
-    return await _wait_start_snapshot(
-        handle, _do_job_poll, _enrich_job_final, _job_loop,
-    )
-
-
-@op(gitea_read)
-async def workflow_jobs_wait_poll(
-    wait_id: str,
-    max_block: Annotated[float, Field(description="If > 0, block up to this many seconds waiting for terminal. 0 returns the current snapshot immediately.")] = 0.0,
-):
-    """Read the current snapshot of a workflow-job wait. Mirrors `workflow_runs_wait_poll`."""
-    if max_block < 0:
-        raise ValueError(f"max_block must be >= 0, got {max_block}")
-    handle = _require_handle(wait_id, expected_kind="job")
-    return await _await_terminal_or_timeout(handle, max_block)
-
-
-@op(gitea_read)
-async def workflow_jobs_wait_cancel(wait_id: str):
-    """Cancel a workflow-job wait. Mirrors `workflow_runs_wait_cancel`."""
-    handle = _require_handle(wait_id, expected_kind="job")
-    if handle.done_event.is_set():
-        return handle.snapshot()
-    await _cancel_handle(handle)
-    return handle.snapshot()
-
-
-# Async without an await: dispatch then keeps it on the loop that mutates the handles.
-@op(gitea_read)
-async def waits_list(
-    kind: Annotated[str | None, Field(description="Filter by kind: 'run' or 'job'. Omit to list both.")] = None,
-    terminated: Annotated[bool | None, Field(description="Filter by termination state. Omit to list all.")] = None,
-):
-    """List active and recently-terminal waits known to this server.
-
-    Returns compact dicts (no payload, no jobs, no logs) so the agent can
-    recover after losing a wait_id: wait_id, resource_uri, kind, owner,
-    repo, target_id, status, terminated, timed_out, polls,
-    elapsed_seconds, started_at, ended_at, error.
-
-    The registry has a TTL (1 hour after termination); after that entries
-    are reaped and no longer listed.
-    """
-    if kind is not None and kind not in ("run", "job"):
-        raise ValueError(f"kind must be 'run' or 'job' or None, got {kind!r}")
-    out: list = []
-    for handle in _WAIT_REGISTRY.all_handles():
-        if kind is not None and handle.kind != kind:
-            continue
-        if terminated is not None and handle.terminated != terminated:
-            continue
-        target_key = "run_id" if handle.kind == "run" else "job_id"
-        out.append({
-            "wait_id": handle.wait_id,
-            "resource_uri": f"gitea://waits/{handle.wait_id}",
-            "kind": handle.kind,
-            "owner": handle.owner,
-            "repo": handle.repo,
-            target_key: handle.target_id,
-            "status": handle.status,
-            "terminated": handle.terminated,
-            "timed_out": handle.timed_out,
-            "polls": handle.polls,
-            "elapsed_seconds": handle.elapsed_seconds,
-            "started_at": handle.started_at,
-            "ended_at": handle.ended_at,
-            "error": handle.error,
-        })
-    return out

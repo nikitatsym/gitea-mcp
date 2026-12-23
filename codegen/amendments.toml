@@ -1,0 +1,58 @@
+# Where Gitea's spec is wrong or silent. [definition.field] amends a body field wherever the
+# definition is used, [operationId.input] a path or query input.
+#
+#   required  true or false
+#   nullable  true if null means something other than an omitted field
+#   encoding  "base64": a caller passes plain text, the server encodes it
+#   doc       the description
+#   reason    what the handler does; needed for everything but `doc`
+
+[ChangeFileOperation.content]
+encoding = "base64"
+reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
+doc = "The new content as plain text. Needed for create, update and upload."
+
+[ChangeFileOperation.sha]
+doc = "The blob SHA of the existing file. Needed for update and delete."
+
+[CreateFileOptions.content]
+encoding = "base64"
+reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
+doc = "The content as plain text."
+
+[CreatePullRequestOption.base]
+required = true
+reason = "binding:\"Required\" in modules/structs/pull.go."
+
+[CreatePullRequestOption.head]
+required = true
+reason = "binding:\"Required\" in modules/structs/pull.go."
+
+[CreatePullRequestOption.title]
+required = true
+reason = "binding:\"Required\" in modules/structs/pull.go."
+
+[CreateUserOption.password]
+doc = "The plain text password. Needed unless source_id names an external authentication source."
+
+[EditRepoOption.external_tracker]
+doc = "Gitea ignores it unless the same call has has_issues = true."
+
+[EditRepoOption.external_wiki]
+doc = "Gitea ignores it unless the same call has has_wiki = true."
+
+[EditRepoOption.internal_tracker]
+doc = "Gitea ignores it unless the same call has has_issues = true, and turns off what it omits."
+
+[EditUserOption.source_id]
+required = false
+reason = "The handler takes 0, which is also what an omitted field reads as, for \"unchanged\"."
+doc = "The authentication source to move the user to. 0 changes nothing."
+
+[UpdateFileOptions.content]
+encoding = "base64"
+reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
+doc = "The new content as plain text."
+
+[repoGetRawFile.filepath]
+doc = "Path of the file in the repository."

@@ -89,11 +89,11 @@ def _drop_leftovers(agent: AgentSimulator) -> None:
 
 
 def _issue_numbers(agent: AgentSimulator, **params: Any) -> set[int]:
-    """Issue numbers list_issues returns for our repo under these filters."""
+    """Issue numbers IssueListIssues returns for our repo under these filters."""
     return {
         issue["number"]
-        for issue in agent.call(
-            "list_issues", owner=ADMIN_USER, repo=REPO, limit=50, **params
+        for issue in agent.op(
+            "gitea_read", "IssueListIssues", owner=ADMIN_USER, repo=REPO, limit=50, **params
         )
     }
 
@@ -220,8 +220,8 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         new_branch_name=BRANCH,
         old_branch_name="main",
     )
-    agent.call(
-        "create_file",
+    agent.op(
+        "gitea_write", "RepoCreateFile",
         owner=ADMIN_USER,
         repo=REPO,
         filepath="fsem-issues.txt",
@@ -229,8 +229,8 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         message="Add a file so the fixture PR has a diff",
         branch=BRANCH,
     )
-    pull = agent.call(
-        "create_pull_request",
+    pull = agent.op(
+        "gitea_write", "RepoCreatePullRequest",
         owner=ADMIN_USER,
         repo=REPO,
         title=PR_TITLE,

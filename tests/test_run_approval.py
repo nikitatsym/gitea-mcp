@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
 
-import httpx
+import httpx2
 import pytest
 from conftest import ADMIN_USER, AgentSimulator
 
@@ -40,14 +40,9 @@ def _ok(agent: AgentSimulator, op: str, **params: Any) -> None:
     assert agent.call(op, **params) == {"status": "ok"}
 
 
-def _created(result: Any) -> dict:
-    assert isinstance(result, dict) and "error" not in result, result
-    return result
-
-
 def _post_as(token: str, path: str, payload: dict) -> dict:
     """POST as the forker: the MCP client is bound to the admin's token."""
-    r = httpx.post(
+    r = httpx2.post(
         f"{os.environ['GITEA_URL']}/api/v1{path}",
         headers={"Authorization": f"token {token}"},
         json=payload,
@@ -60,7 +55,7 @@ def _post_as(token: str, path: str, payload: dict) -> dict:
 def _drop_leftovers(agent: AgentSimulator) -> None:
     if any(u["login"] == FORKER for u in agent.call("search_users", query=FORKER)):
         _ok(agent, "admin_delete_user", username=FORKER, purge=True)
-    if any(r["full_name"] == f"{ADMIN_USER}/{BASE}" for r in agent.call("search_repos", query=BASE)):
+    if any(r["full_name"] == f"{ADMIN_USER}/{BASE}" for r in agent.op("gitea_read", "RepoSearch", q=BASE)):
         _ok(agent, "delete_repo", owner=ADMIN_USER, repo=BASE)
 
 
@@ -69,36 +64,36 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
     """The run a fork's pull request triggers in the base repository, held for approval."""
     _drop_leftovers(agent)
     with ExitStack() as cleanup:
-        _created(agent.call(
-            "admin_create_user",
+        agent.op(
+            "gitea_admin_write", "AdminCreateUser",
             username=FORKER,
             email=f"{FORKER}@approval.example",
             password=FORKER_PASSWORD,
             must_change_password=False,
-        ))
+        )
         # purge also removes the fork.
         cleanup.callback(_ok, agent, "admin_delete_user", username=FORKER, purge=True)
-        token = _created(agent.call(
+        token = agent.call(
             "create_user_access_token",
             name=f"{PREFIX}-token",
             scopes=["all"],
             username=FORKER,
             password=FORKER_PASSWORD,
-        ))["sha1"]
+        )["sha1"]
 
-        _created(agent.call(
+        agent.call(
             "create_repo", name=BASE, private=False, auto_init=True, default_branch="main",
-        ))
+        )
         cleanup.callback(_ok, agent, "delete_repo", owner=ADMIN_USER, repo=BASE)
-        _created(agent.call(
-            "create_file",
+        agent.op(
+            "gitea_write", "RepoCreateFile",
             owner=ADMIN_USER,
             repo=BASE,
             filepath=".gitea/workflows/pr.yml",
             content=WORKFLOW,
             message="add pull_request workflow",
             branch="main",
-        ))
+        )
 
         _post_as(token, f"/repos/{ADMIN_USER}/{BASE}/forks", {})
         _post_as(token, f"/repos/{FORKER}/{BASE}/contents/change.txt", {
@@ -115,7 +110,7 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
 
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
-            runs = agent.call("list_workflow_runs", owner=ADMIN_USER, repo=BASE)
+            runs = agent.op("gitea_read", "GetWorkflowRuns", owner=ADMIN_USER, repo=BASE)
             if runs:
                 yield runs[0]
                 return

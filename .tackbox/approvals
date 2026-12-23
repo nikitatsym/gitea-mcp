@@ -1,30 +1,6 @@
 scripts/bootstrap.py#existing_token_works: no-report: an unusable cached token just means the caller mints a fresh one
 scripts/bootstrap.py#main: no-report: top-level CLI failure report - stderr message plus exit code 1
 scripts/bootstrap.py#wait_for_ready: no-report: container not up yet is expected; last error goes into the TimeoutError
-src/gitea_mcp/client.py#GiteaClient._request: no-report: parse fallback for a non-JSON error body; the HTTP error raises below
-src/gitea_mcp/tools.py#_basic_auth_request: no-report: parse fallback for a non-JSON error body; the HTTP error raises below
-src/gitea_mcp/tools.py#_cancel_handle: no-report: recorded on the handle so the snapshot names the real failure
-src/gitea_mcp/tools.py#_cancel_handle: no-report: the expected outcome of the cancel we just issued
-src/gitea_mcp/tools.py#_emit_log: no-report: MCP log notification is decoration, logged at debug; must not abort the wait
-src/gitea_mcp/tools.py#_emit_progress: no-report: MCP progress is decoration, logged at debug; must not abort the wait
-src/gitea_mcp/tools.py#_enrich_job_final: no-report: the error is returned as the log content of the final snapshot
-src/gitea_mcp/tools.py#_fetch_failed_job_logs: no-report: the error is returned as this job's log content
-src/gitea_mcp/tools.py#_wait_loop: no-report: budgeted transient retry; record_poll_failure puts it in the snapshot
-src/gitea_mcp/tools.py#_wait_loop: no-report: our own cancel path, re-raised below after recording it
-src/gitea_mcp/tools.py#_wait_loop: no-report: recorded in the snapshot as enrichment_error
-src/gitea_mcp/tools.py#_wait_start_snapshot: no-report: recorded in the snapshot as enrichment_error
-src/gitea_mcp/tools.py#_wait_start_snapshot: no-report: reported to the caller in snapshot["error"] instead of raising
-src/gitea_mcp/tools.py#workflow_jobs_wait: no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
-src/gitea_mcp/tools.py#workflow_jobs_wait: no-report: the error is returned as the log content of a finished wait
-src/gitea_mcp/tools.py#workflow_runs_wait: no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
-src/gitea_mcp/tools.py#workflow_runs_wait: no-report: returned to the caller as enrichment_error on a finished wait
-tests/test_wait_async.py#_cleanup: no-report: the expected outcome of the cancel this helper issues
-src/gitea_mcp/server.py#_dispatch: no-report: expected caller-correctable MCP failure is returned as result data; propagation becomes a contextless tool failure and telemetry would misclassify it as a server fault
-src/gitea_mcp/server.py#_safe_root.async_root: no-report: expected caller-correctable MCP failure is returned as result data; propagation becomes a contextless tool failure and telemetry would misclassify it as a server fault
-src/gitea_mcp/server.py#_safe_root.sync_root: no-report: expected caller-correctable MCP failure is returned as result data; propagation becomes a contextless tool failure and telemetry would misclassify it as a server fault
-src/gitea_mcp/server.py#_error_result: no-report: httpx raises when a RequestError has no request, absence is normal
-src/gitea_mcp/server.py#_redact_error_text._redact_url: no-report: an out-of-range port is scrub input, dropping it is the redaction
-src/gitea_mcp/server.py#_redact_error_text._redact_url: no-report: an unparsable URL is scrub input, reporting it re-emits the secret
 src/gitea_mcp/tools.py#create_org_repo: dup-ok: the deprecated twin is the same handler under Gitea's old singular path
 src/gitea_mcp/tools.py#create_org_repo_deprecated: dup-ok: same handler as create_org_repo; the legacy route stays reachable
 src/gitea_mcp/tools.py#list_org_workflow_runs: dup-ok: the user-scoped twin filters runs identically; one MCP tool per

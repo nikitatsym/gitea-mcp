@@ -1,0 +1,408 @@
+{
+ "models": {
+  "ChangeFileOperation": [
+   {"name": "content", "type": "string", "doc": "The new content as plain text. Needed for create, update and upload."},
+   {"name": "from_path", "type": "string", "doc": "old path of the file to move."},
+   {"name": "operation", "type": {"enum": ["create", "update", "upload", "rename", "delete"]}, "required": true, "doc": "indicates what to do with the file: \"create\" for creating a new file, \"update\" for updating an existing file, \"upload\" for creating or updating a file, \"rename\" for renaming a file, and \"delete\" for deleting an existing file."},
+   {"name": "path", "type": "string", "required": true, "doc": "path to the existing or new file."},
+   {"name": "sha", "type": "string", "doc": "The blob SHA of the existing file. Needed for update and delete."}
+  ],
+  "CommitDateOptions": [
+   {"name": "author", "type": "datetime", "doc": "Author is the author date for the commit. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+   {"name": "committer", "type": "datetime", "doc": "Committer is the committer date for the commit. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."}
+  ],
+  "ExternalTracker": [
+   {"name": "external_tracker_format", "type": "string", "doc": "External Issue Tracker URL Format. Use the placeholders {user}, {repo} and {index} for the username, repository name and issue index."},
+   {"name": "external_tracker_regexp_pattern", "type": "string", "doc": "External Issue Tracker issue regular expression."},
+   {"name": "external_tracker_style", "type": "string", "doc": "External Issue Tracker Number Format, either `numeric`, `alphanumeric`, or `regexp`."},
+   {"name": "external_tracker_url", "type": "string", "doc": "URL of external issue tracker."}
+  ],
+  "ExternalWiki": [
+   {"name": "external_wiki_url", "type": "string", "doc": "URL of external wiki."}
+  ],
+  "Identity": [
+   {"name": "email", "type": "string", "doc": "Email is the person's email address."},
+   {"name": "name", "type": "string", "doc": "Name is the person's name."}
+  ],
+  "InternalTracker": [
+   {"name": "allow_only_contributors_to_track_time", "type": "bool", "doc": "Let only contributors track time (Built-in issue tracker)."},
+   {"name": "enable_issue_dependencies", "type": "bool", "doc": "Enable dependencies for issues and pull requests (Built-in issue tracker)."},
+   {"name": "enable_time_tracker", "type": "bool", "doc": "Enable time tracking (Built-in issue tracker)."}
+  ]
+ },
+ "operations": {
+  "AdminCreateUser": {
+   "group": "gitea_admin_write",
+   "doc": "Create a user",
+   "inputs": [
+    {"name": "email", "type": "string", "required": true},
+    {"name": "username", "type": "string", "required": true, "doc": "username of the user."},
+    {"name": "created_at", "type": "datetime", "doc": "For explicitly setting the user creation timestamp. Useful when users are migrated from other systems. When omitted, the user's creation timestamp will be set to \"now\". RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "full_name", "type": "string", "doc": "The full display name of the user."},
+    {"name": "login_name", "type": "string", "doc": "identifier of the user, provided by the external authenticator (if configured)."},
+    {"name": "must_change_password", "type": "bool", "doc": "Whether the user must change password on first login."},
+    {"name": "password", "type": "string", "doc": "The plain text password. Needed unless source_id names an external authentication source."},
+    {"name": "restricted", "type": "bool", "doc": "Whether the user has restricted access privileges."},
+    {"name": "send_notify", "type": "bool", "doc": "Whether to send welcome notification email to the user."},
+    {"name": "source_id", "type": "int", "doc": "The authentication source ID to associate with the user."},
+    {"name": "visibility", "type": {"enum": ["public", "limited", "private"]}, "doc": "User visibility level: public, limited, or private."}
+   ]
+  },
+  "AdminDeleteUser": {
+   "group": "gitea_admin_write",
+   "doc": "Delete a user",
+   "inputs": [
+    {"name": "username", "type": "string", "required": true, "doc": "username of the user to delete."},
+    {"name": "purge", "type": "bool", "doc": "purge the user from the system completely."}
+   ]
+  },
+  "AdminEditUser": {
+   "group": "gitea_admin_write",
+   "doc": "Edit an existing user",
+   "inputs": [
+    {"name": "username", "type": "string", "required": true, "doc": "username of the user whose data is to be edited."},
+    {"name": "active", "type": "bool", "doc": "Whether the user account is active."},
+    {"name": "admin", "type": "bool", "doc": "Whether the user has administrator privileges."},
+    {"name": "allow_create_organization", "type": "bool", "doc": "Whether the user can create organizations."},
+    {"name": "allow_git_hook", "type": "bool", "doc": "Whether the user can use Git hooks."},
+    {"name": "allow_import_local", "type": "bool", "doc": "Whether the user can import local repositories."},
+    {"name": "description", "type": "string", "doc": "The user's personal description or bio."},
+    {"name": "email", "type": "string", "doc": "The email address of the user."},
+    {"name": "full_name", "type": "string", "doc": "The full display name of the user."},
+    {"name": "location", "type": "string", "doc": "The user's location or address."},
+    {"name": "login_name", "type": "string", "doc": "identifier of the user, provided by the external authenticator (if configured)."},
+    {"name": "max_repo_creation", "type": "int", "doc": "Maximum number of repositories the user can create."},
+    {"name": "must_change_password", "type": "bool", "doc": "Whether the user must change password on next login."},
+    {"name": "password", "type": "string", "doc": "The plain text password for the user."},
+    {"name": "prohibit_login", "type": "bool", "doc": "Whether the user is prohibited from logging in."},
+    {"name": "restricted", "type": "bool", "doc": "Whether the user has restricted access privileges."},
+    {"name": "source_id", "type": "int", "doc": "The authentication source to move the user to. 0 changes nothing."},
+    {"name": "type", "type": {"enum": ["User", "Organization", "Bot"]}, "doc": "The user type."},
+    {"name": "visibility", "type": {"enum": ["public", "limited", "private"]}, "doc": "User visibility level: public, limited, or private."},
+    {"name": "website", "type": "string", "doc": "The user's personal website URL."}
+   ]
+  },
+  "AdminListRepos": {
+   "group": "gitea_admin_read",
+   "doc": "List the repositories of the whole instance.\n\nIt is a search with the server's token: for an admin it covers private repositories too.",
+   "inputs": [
+    {"name": "q", "type": "string", "doc": "keyword."},
+    {"name": "topic", "type": "bool", "doc": "Limit search to repositories with keyword as topic."},
+    {"name": "includeDesc", "type": "bool", "doc": "include search of keyword within repository description."},
+    {"name": "uid", "type": "int", "doc": "search only for repos that the user with the given id owns or contributes to."},
+    {"name": "priority_owner_id", "type": "int", "doc": "repo owner to prioritize in the results."},
+    {"name": "team_id", "type": "int", "doc": "search only for repos that belong to the given team id."},
+    {"name": "starredBy", "type": "int", "doc": "search only for repos that the user with the given id has starred."},
+    {"name": "private", "type": "bool", "doc": "include private repositories this user has access to (defaults to true)."},
+    {"name": "is_private", "type": "bool", "doc": "show only pubic, private or all repositories (defaults to all)."},
+    {"name": "template", "type": "bool", "doc": "include template repositories this user has access to (defaults to true)."},
+    {"name": "archived", "type": "bool", "doc": "show only archived, non-archived or all repositories (defaults to all)."},
+    {"name": "mode", "type": "string", "doc": "type of repository to search for. Supported values are \"fork\", \"source\", \"mirror\" and \"collaborative\"."},
+    {"name": "exclusive", "type": "bool", "doc": "if `uid` is given, search only for repos that the user owns."},
+    {"name": "sort", "type": "string", "doc": "sort repos by attribute. Supported values are \"alpha\", \"created\", \"updated\", \"size\", \"git_size\", \"lfs_size\", \"stars\", \"forks\" and \"id\". Default is \"alpha\"."},
+    {"name": "order", "type": "string", "doc": "sort order, either \"asc\" (ascending) or \"desc\" (descending). Default is \"asc\", ignored if \"sort\" is not specified."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "doc": "Page size."}
+   ]
+  },
+  "AdminRenameUser": {
+   "group": "gitea_admin_write",
+   "doc": "Rename a user",
+   "inputs": [
+    {"name": "username", "type": "string", "required": true, "doc": "current username of the user."},
+    {"name": "new_username", "type": "string", "required": true, "doc": "New username for this user. This name cannot be in use yet by any other user."}
+   ]
+  },
+  "AdminSearchUsers": {
+   "group": "gitea_admin_read",
+   "doc": "Search users according filter conditions",
+   "inputs": [
+    {"name": "source_id", "type": "int", "doc": "ID of the user's login source to search for."},
+    {"name": "login_name", "type": "string", "doc": "identifier of the user, provided by the external authenticator."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "sort", "type": "string", "doc": "sort users by attribute. Supported values are \"name\", \"created\", \"updated\" and \"id\". Default is \"name\"."},
+    {"name": "order", "type": "string", "doc": "sort order, either \"asc\" (ascending) or \"desc\" (descending). Default is \"asc\", ignored if \"sort\" is not specified."},
+    {"name": "q", "type": "string", "doc": "search term (username, full name, email)."},
+    {"name": "visibility", "type": "string", "doc": "visibility filter. Supported values are \"public\", \"limited\" and \"private\"."},
+    {"name": "is_active", "type": "bool", "doc": "filter active users."},
+    {"name": "is_admin", "type": "bool", "doc": "filter admin users."},
+    {"name": "is_restricted", "type": "bool", "doc": "filter restricted users."},
+    {"name": "is_2fa_enabled", "type": "bool", "doc": "filter 2FA enabled users."},
+    {"name": "is_prohibit_login", "type": "bool", "doc": "filter login prohibited users."}
+   ]
+  },
+  "GetWorkflowRuns": {
+   "group": "gitea_read",
+   "doc": "Lists all runs for a repository run",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "event", "type": "string", "doc": "workflow event name."},
+    {"name": "branch", "type": "string", "doc": "workflow branch."},
+    {"name": "status", "type": "string", "doc": "workflow status (requested, pending, queued, in_progress, failure, success, skipped)."},
+    {"name": "actor", "type": "string", "doc": "triggered by user."},
+    {"name": "head_sha", "type": "string", "doc": "triggering sha of the workflow run."},
+    {"name": "exclude_pull_requests", "type": "bool", "doc": "if true, the `pull_requests` field on each returned run is emptied."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full run objects."}
+   ]
+  },
+  "IssueDeleteIssueDeadline": {
+   "group": "gitea_delete",
+   "doc": "Delete the deadline of an issue.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue to create or update a deadline on."}
+   ]
+  },
+  "IssueEditIssueDeadline": {
+   "group": "gitea_write",
+   "doc": "Set the deadline of an issue. Only the date counts, the time of day is ignored.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue to create or update a deadline on."},
+    {"name": "due_date", "type": "datetime", "required": true, "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."}
+   ]
+  },
+  "IssueListIssues": {
+   "group": "gitea_read",
+   "doc": "List a repository's issues and pull requests.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "state", "type": {"enum": ["closed", "open", "all"]}, "doc": "whether issue is open or closed."},
+    {"name": "labels", "type": "string", "doc": "comma separated list of label names. Fetch only issues that have any of this label names. Non existent labels are discarded."},
+    {"name": "q", "type": "string", "doc": "search string."},
+    {"name": "type", "type": {"enum": ["issues", "pulls"]}, "doc": "filter by type (issues / pulls) if set."},
+    {"name": "milestones", "type": "string", "doc": "comma separated list of milestone names or ids. It uses names and fall back to ids. Fetch only issues that have any of this milestones. Non existent milestones are discarded."},
+    {"name": "since", "type": "datetime", "doc": "Only show items updated after the given time. This is a timestamp in RFC 3339 format. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "before", "type": "datetime", "doc": "Only show items updated before the given time. This is a timestamp in RFC 3339 format. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "created_by", "type": "string", "doc": "Only show items which were created by the given user."},
+    {"name": "assigned_by", "type": "string", "doc": "Only show items for which the given user is assigned."},
+    {"name": "mentioned_by", "type": "string", "doc": "Only show items in which the given user was mentioned."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full issues; a brief one has the text of the <brief> tag of its body."}
+   ]
+  },
+  "RepoChangeFiles": {
+   "group": "gitea_write",
+   "doc": "Create, update, rename or delete several files in one commit.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "doc": "list of file operations."},
+    {"name": "author", "type": {"model": "Identity"}},
+    {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
+    {"name": "committer", "type": {"model": "Identity"}},
+    {"name": "dates", "type": {"model": "CommitDateOptions"}},
+    {"name": "message", "type": "string", "doc": "message (optional) is the commit message of the changes. If not supplied, a default message will be used."},
+    {"name": "new_branch", "type": "string", "doc": "new_branch (optional) will make a new branch from base branch for the changes. If not supplied, the changes will be committed to the base branch."},
+    {"name": "signoff", "type": "bool", "doc": "Add a Signed-off-by trailer by the committer at the end of the commit log message."}
+   ]
+  },
+  "RepoCreateFile": {
+   "group": "gitea_write",
+   "doc": "Create a file in a repository",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "path of the file to create."},
+    {"name": "content", "type": "string", "required": true, "doc": "The content as plain text."},
+    {"name": "author", "type": {"model": "Identity"}},
+    {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
+    {"name": "committer", "type": {"model": "Identity"}},
+    {"name": "dates", "type": {"model": "CommitDateOptions"}},
+    {"name": "message", "type": "string", "doc": "message (optional) is the commit message of the changes. If not supplied, a default message will be used."},
+    {"name": "new_branch", "type": "string", "doc": "new_branch (optional) will make a new branch from base branch for the changes. If not supplied, the changes will be committed to the base branch."},
+    {"name": "signoff", "type": "bool", "doc": "Add a Signed-off-by trailer by the committer at the end of the commit log message."}
+   ]
+  },
+  "RepoCreatePullRequest": {
+   "group": "gitea_write",
+   "doc": "Create a pull request",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "base", "type": "string", "required": true, "doc": "The base branch for the pull request."},
+    {"name": "head", "type": "string", "required": true, "doc": "The head branch for the pull request, it could be a branch name on the base repository or a form like `<username>:<branch>` which refers to the user's fork repository's branch."},
+    {"name": "title", "type": "string", "required": true, "doc": "The title of the pull request."},
+    {"name": "allow_maintainer_edit", "type": "bool", "doc": "Whether maintainers can edit the pull request."},
+    {"name": "assignee", "type": "string", "doc": "The primary assignee username."},
+    {"name": "assignees", "type": {"list": "string"}, "doc": "The list of assignee usernames."},
+    {"name": "body", "type": "string", "doc": "The description body of the pull request."},
+    {"name": "due_date", "type": "datetime", "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "labels", "type": {"list": "int"}, "doc": "The list of label IDs to assign to the pull request."},
+    {"name": "milestone", "type": "int", "doc": "The milestone ID to assign to the pull request."},
+    {"name": "reviewers", "type": {"list": "string"}, "doc": "The list of reviewer usernames."},
+    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "The list of team reviewer names."}
+   ]
+  },
+  "RepoDeleteFile": {
+   "group": "gitea_delete",
+   "doc": "Delete a file in a repository",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "path of the file to delete."},
+    {"name": "sha", "type": "string", "required": true, "doc": "the blob ID (SHA) for the file to delete."},
+    {"name": "author", "type": {"model": "Identity"}},
+    {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
+    {"name": "committer", "type": {"model": "Identity"}},
+    {"name": "dates", "type": {"model": "CommitDateOptions"}},
+    {"name": "message", "type": "string", "doc": "message (optional) is the commit message of the changes. If not supplied, a default message will be used."},
+    {"name": "new_branch", "type": "string", "doc": "new_branch (optional) will make a new branch from base branch for the changes. If not supplied, the changes will be committed to the base branch."},
+    {"name": "signoff", "type": "bool", "doc": "Add a Signed-off-by trailer by the committer at the end of the commit log message."}
+   ]
+  },
+  "RepoEdit": {
+   "group": "gitea_write",
+   "doc": "Edit a repository's properties. Only fields that are set will be changed.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "allow_fast_forward_only_merge", "type": "bool", "doc": "either `true` to allow fast-forward-only merging pull requests, or `false` to prevent fast-forward-only merging."},
+    {"name": "allow_manual_merge", "type": "bool", "doc": "either `true` to allow mark pr as merged manually, or `false` to prevent it."},
+    {"name": "allow_merge_commits", "type": "bool", "doc": "either `true` to allow merging pull requests with a merge commit, or `false` to prevent merging pull requests with merge commits."},
+    {"name": "allow_merge_update", "type": "bool", "doc": "either `true` to allow updating pull request branch by merge, or `false` to prevent it."},
+    {"name": "allow_rebase", "type": "bool", "doc": "either `true` to allow rebase-merging pull requests, or `false` to prevent rebase-merging."},
+    {"name": "allow_rebase_explicit", "type": "bool", "doc": "either `true` to allow rebase with explicit merge commits (--no-ff), or `false` to prevent rebase with explicit merge commits."},
+    {"name": "allow_rebase_update", "type": "bool", "doc": "either `true` to allow updating pull request branch by rebase, or `false` to prevent it."},
+    {"name": "allow_squash_merge", "type": "bool", "doc": "either `true` to allow squash-merging pull requests, or `false` to prevent squash-merging."},
+    {"name": "archived", "type": "bool", "doc": "set to `true` to archive this repository."},
+    {"name": "autodetect_manual_merge", "type": "bool", "doc": "either `true` to enable AutodetectManualMerge, or `false` to prevent it. Note: In some special cases, misjudgments can occur."},
+    {"name": "default_allow_maintainer_edit", "type": "bool", "doc": "set to `true` to allow edits from maintainers by default."},
+    {"name": "default_branch", "type": "string", "doc": "sets the default branch for this repository."},
+    {"name": "default_delete_branch_after_merge", "type": "bool", "doc": "set to `true` to delete pr branch after merge by default."},
+    {"name": "default_merge_style", "type": "string", "doc": "set to a merge style to be used by this repository: \"merge\", \"rebase\", \"rebase-merge\", \"squash\", or \"fast-forward-only\"."},
+    {"name": "default_update_style", "type": "string", "doc": "set to an update style to be used by this repository: \"merge\" or \"rebase\"."},
+    {"name": "description", "type": "string", "doc": "a short description of the repository."},
+    {"name": "enable_prune", "type": "bool", "doc": "enable prune - remove obsolete remote-tracking references when mirroring."},
+    {"name": "external_tracker", "type": {"model": "ExternalTracker"}, "doc": "Gitea ignores it unless the same call has has_issues = true."},
+    {"name": "external_wiki", "type": {"model": "ExternalWiki"}, "doc": "Gitea ignores it unless the same call has has_wiki = true."},
+    {"name": "has_actions", "type": "bool", "doc": "either `true` to enable actions unit, or `false` to disable them."},
+    {"name": "has_code", "type": "bool", "doc": "either `true` to enable code for this repository or `false` to disable it."},
+    {"name": "has_issues", "type": "bool", "doc": "either `true` to enable issues for this repository or `false` to disable them."},
+    {"name": "has_packages", "type": "bool", "doc": "either `true` to enable packages unit, or `false` to disable them."},
+    {"name": "has_projects", "type": "bool", "doc": "either `true` to enable project unit, or `false` to disable them."},
+    {"name": "has_pull_requests", "type": "bool", "doc": "either `true` to allow pull requests, or `false` to prevent pull request."},
+    {"name": "has_releases", "type": "bool", "doc": "either `true` to enable releases unit, or `false` to disable them."},
+    {"name": "has_wiki", "type": "bool", "doc": "either `true` to enable the wiki for this repository or `false` to disable it."},
+    {"name": "ignore_whitespace_conflicts", "type": "bool", "doc": "either `true` to ignore whitespace for conflicts, or `false` to not ignore whitespace."},
+    {"name": "internal_tracker", "type": {"model": "InternalTracker"}, "doc": "Gitea ignores it unless the same call has has_issues = true, and turns off what it omits."},
+    {"name": "mirror_interval", "type": "string", "doc": "set to a string like `8h30m0s` to set the mirror interval time."},
+    {"name": "mirror_password", "type": "string", "doc": "authentication password for the remote repository (mirrors)."},
+    {"name": "mirror_token", "type": "string", "doc": "authentication token for the remote repository (mirrors)."},
+    {"name": "mirror_username", "type": "string", "doc": "authentication username for the remote repository (mirrors)."},
+    {"name": "name", "type": "string", "doc": "name of the repository."},
+    {"name": "private", "type": "bool", "doc": "either `true` to make the repository private or `false` to make it public. Note: you will get a 422 error if the organization restricts changing repository visibility to organization owners and a non-owner tries to change the value of private."},
+    {"name": "projects_mode", "type": "string", "doc": "`repo` to only allow repo-level projects, `owner` to only allow owner projects, `all` to allow both."},
+    {"name": "template", "type": "bool", "doc": "either `true` to make this repository a template or `false` to make it a normal repository."},
+    {"name": "website", "type": "string", "doc": "a URL with more information about the repository."}
+   ]
+  },
+  "RepoGetContents": {
+   "group": "gitea_read",
+   "doc": "Get the metadata and the base64 content of a file, or the target of a symlink or a submodule.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "path of the dir, file, symlink or submodule in the repo."},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoGetContentsList": {
+   "group": "gitea_read",
+   "doc": "List the root directory of a repository.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoGetDirContents": {
+   "group": "gitea_read",
+   "doc": "List a directory of a repository other than the root.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "path of the dir, file, symlink or submodule in the repo."},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoGetRawFile": {
+   "group": "gitea_read",
+   "doc": "Get a text file from a repository.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "Path of the file in the repository."},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoListPullRequests": {
+   "group": "gitea_read",
+   "doc": "List a repo's pull requests",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "base_branch", "type": "string", "doc": "Filter by target base branch of the pull request."},
+    {"name": "state", "type": {"enum": ["open", "closed", "all"]}, "doc": "State of pull request. Default: \"open\"."},
+    {"name": "sort", "type": {"enum": ["oldest", "recentupdate", "recentclose", "leastupdate", "mostcomment", "leastcomment", "priority"]}, "doc": "Type of sort."},
+    {"name": "milestone", "type": "int", "doc": "ID of the milestone."},
+    {"name": "labels", "type": {"list": "int"}, "doc": "Label IDs."},
+    {"name": "poster", "type": "string", "doc": "Filter by pull request author."},
+    {"name": "page", "type": "int", "min": 1, "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "min": 0, "doc": "Page size."},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full pull requests; a brief one has the text of the <brief> tag of its body."}
+   ]
+  },
+  "RepoSearch": {
+   "group": "gitea_read",
+   "doc": "Search for repositories",
+   "inputs": [
+    {"name": "q", "type": "string", "doc": "keyword."},
+    {"name": "topic", "type": "bool", "doc": "Limit search to repositories with keyword as topic."},
+    {"name": "includeDesc", "type": "bool", "doc": "include search of keyword within repository description."},
+    {"name": "uid", "type": "int", "doc": "search only for repos that the user with the given id owns or contributes to."},
+    {"name": "priority_owner_id", "type": "int", "doc": "repo owner to prioritize in the results."},
+    {"name": "team_id", "type": "int", "doc": "search only for repos that belong to the given team id."},
+    {"name": "starredBy", "type": "int", "doc": "search only for repos that the user with the given id has starred."},
+    {"name": "private", "type": "bool", "doc": "include private repositories this user has access to (defaults to true)."},
+    {"name": "is_private", "type": "bool", "doc": "show only pubic, private or all repositories (defaults to all)."},
+    {"name": "template", "type": "bool", "doc": "include template repositories this user has access to (defaults to true)."},
+    {"name": "archived", "type": "bool", "doc": "show only archived, non-archived or all repositories (defaults to all)."},
+    {"name": "mode", "type": "string", "doc": "type of repository to search for. Supported values are \"fork\", \"source\", \"mirror\" and \"collaborative\"."},
+    {"name": "exclusive", "type": "bool", "doc": "if `uid` is given, search only for repos that the user owns."},
+    {"name": "sort", "type": "string", "doc": "sort repos by attribute. Supported values are \"alpha\", \"created\", \"updated\", \"size\", \"git_size\", \"lfs_size\", \"stars\", \"forks\" and \"id\". Default is \"alpha\"."},
+    {"name": "order", "type": "string", "doc": "sort order, either \"asc\" (ascending) or \"desc\" (descending). Default is \"asc\", ignored if \"sort\" is not specified."},
+    {"name": "page", "type": "int", "doc": "Page number, from 1. Omit it to get all pages."},
+    {"name": "limit", "type": "int", "doc": "Page size."},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full repository objects."}
+   ]
+  },
+  "RepoUpdateFile": {
+   "group": "gitea_write",
+   "doc": "Update a file in a repository if SHA is set, or create the file if SHA is not set",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "path of the file to update."},
+    {"name": "content", "type": "string", "required": true, "doc": "The new content as plain text."},
+    {"name": "author", "type": {"model": "Identity"}},
+    {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
+    {"name": "committer", "type": {"model": "Identity"}},
+    {"name": "dates", "type": {"model": "CommitDateOptions"}},
+    {"name": "from_path", "type": "string", "doc": "from_path (optional) is the path of the original file which will be moved/renamed to the path in the URL."},
+    {"name": "message", "type": "string", "doc": "message (optional) is the commit message of the changes. If not supplied, a default message will be used."},
+    {"name": "new_branch", "type": "string", "doc": "new_branch (optional) will make a new branch from base branch for the changes. If not supplied, the changes will be committed to the base branch."},
+    {"name": "sha", "type": "string", "doc": "the blob ID (SHA) for the file that already exists to update, or leave it empty to create a new file."},
+    {"name": "signoff", "type": "bool", "doc": "Add a Signed-off-by trailer by the committer at the end of the commit log message."}
+   ]
+  }
+ }
+}
