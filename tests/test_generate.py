@@ -12,6 +12,7 @@ import httpx2
 import pytest
 import spec as reader
 from conftest import mock_client
+from mcp_plinth import ToolError
 from mcp_plinth.operation import bind
 
 from gitea_mcp import operations
@@ -234,7 +235,7 @@ def test_an_input_gets_another_name_for_the_caller_only(monkeypatch) -> None:
     request, _ = _call(monkeypatch, SPEC, {"text": "x"}, amendments=amendments)
 
     assert json.loads(request.content) == {"id": 2, "note": "x"}
-    with pytest.raises(ValueError, match="note - Extra inputs are not permitted"):
+    with pytest.raises(ToolError, match="note - Extra inputs are not permitted"):
         _call(monkeypatch, SPEC, {"note": "x"}, amendments=amendments)
     with pytest.raises(generate.Refused, match=r"^ThingEdit: two inputs would be named \['text'\]"):
         _generate(ROW, amendments, _with({"text": {"type": "string"}}))
@@ -248,7 +249,7 @@ def test_a_map_can_need_every_key(monkeypatch) -> None:
 
     assert json.loads(request.content)["units"] == {"wiki": "r", "code": "w"}
     for given, missing in (({"code": "w"}, "wiki"), ({}, "code, wiki")):
-        with pytest.raises(ValueError, match=f"units - misses {missing}: pass the old ones too"):
+        with pytest.raises(ToolError, match=f"units - misses {missing}: pass the old ones too"):
             _call(monkeypatch, spec, {"units": given}, amendments=amendments)
     with pytest.raises(generate.Refused, match=r"^ThingEdit\.units: `every_key` without `keys`"):
         _generate(ROW, {"ThingOption": {"units": {"every_key": "a", "reason": "r"}}}, spec)
@@ -265,7 +266,7 @@ def test_a_map_takes_its_keys_and_typed_values(monkeypatch) -> None:
     request, _ = _call(monkeypatch, spec, {"config": {"url": "u"}})
 
     assert json.loads(request.content)["config"] == {"url": "u"}
-    with pytest.raises(ValueError, match="config.url - Input should be a valid string"):
+    with pytest.raises(ToolError, match="config.url - Input should be a valid string"):
         _call(monkeypatch, spec, {"config": {"url": 1}})
 
 
@@ -274,7 +275,7 @@ def test_a_day_takes_no_time(monkeypatch) -> None:
     request, _ = _call(monkeypatch, spec, {"day": "2026-01-31"})
 
     assert json.loads(request.content)["day"] == "2026-01-31"
-    with pytest.raises(ValueError, match="day - Input should be a valid date"):
+    with pytest.raises(ToolError, match="day - Input should be a valid date"):
         _call(monkeypatch, spec, {"day": "2026-01-31T00:00:00Z"})
 
 
@@ -292,7 +293,7 @@ def test_a_list_takes_items_of_one_of_the_amended_types(monkeypatch, items) -> N
         request, _ = _call(monkeypatch, spec, {"labels": labels}, amendments=amendments)
         assert json.loads(request.content)["labels"] == labels
     for labels in ([7, "bug"], [True]):
-        with pytest.raises(ValueError, match="labels"):
+        with pytest.raises(ToolError, match="labels"):
             _call(monkeypatch, spec, {"labels": labels}, amendments=amendments)
 
 
@@ -327,7 +328,7 @@ def test_an_amendment_limits_the_values(monkeypatch, schema, amendment, good, ba
     request, _ = _call(monkeypatch, _with({"field": schema}), {"field": good}, amendments=amendments)
 
     assert json.loads(request.content)["field"] == good
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ToolError, match=message):
         _call(monkeypatch, _with({"field": schema}), {"field": bad}, amendments=amendments)
 
 
@@ -373,7 +374,7 @@ def test_the_rules_between_inputs(monkeypatch, nested, given, why) -> None:
         assert (data["files"] if nested else data | body) == (body if nested else data)
         return
     label = f"files.1 - kind '{given['kind']}', path 'a': " if nested else "params - "
-    with pytest.raises(ValueError, match=f"  - {label}(.*; |.*){why}"):
+    with pytest.raises(ToolError, match=f"  - {label}(.*; |.*){why}"):
         _call(monkeypatch, spec, params, amendments=amendments)
 
 
@@ -449,10 +450,10 @@ def test_a_row_amends_its_operation_and_leaves_the_others_of_the_endpoint() -> N
 
 
 def test_a_refusal_does_not_repeat_the_other_inputs(monkeypatch) -> None:
-    """One of them may be a secret, and refusals are logged."""
+    """One of them may be a secret."""
     amendments = {"ThingOption": {"note": {"required": True, "reason": "r"}}}
 
-    with pytest.raises(ValueError, match=r"note - Field required \(got \['body_id', 'id', 'skip_to'\]\)") as refusal:
+    with pytest.raises(ToolError, match="note - Field required") as refusal:
         _call(monkeypatch, SPEC, {"skip_to": "s3cret"}, amendments=amendments)
     assert "s3cret" not in str(refusal.value)
 

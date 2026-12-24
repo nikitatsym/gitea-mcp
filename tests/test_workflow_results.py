@@ -7,7 +7,7 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import agent_session, mock_client
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 from spec import TABLE
 
 RUN_PATH = "/api/v1/repos/me/proj/actions/runs/42"

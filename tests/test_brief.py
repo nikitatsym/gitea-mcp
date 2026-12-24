@@ -6,7 +6,7 @@ import json
 import httpx2
 import pytest
 from conftest import agent_session, mock_client
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 
 import gitea_mcp.prepare as _prepare_mod
 

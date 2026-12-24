@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx2
-from mcp_plinth import APIError
+from mcp_plinth import APIError, ToolError
 
 from .config import Settings
 
@@ -38,7 +38,7 @@ class Page:
     """False also if the list may have ended, but Gitea does not tell."""
 
 
-class ResponseTooLarge(ValueError):
+class ResponseTooLarge(Exception):
     """A response body passed the size its caller allows; the rest was not read."""
 
     def __init__(self, method: str, path: str, max_bytes: int):
@@ -70,10 +70,14 @@ class GiteaClient:
     def request(self, method: str, path: str, *, stream: bool = False, **kwargs) -> httpx2.Response:
         """Send one request; with `stream` the body is left unread and the caller closes the response."""
         start = time.perf_counter()
-        if stream:
-            r = self._http.send(self._http.build_request(method, path, **kwargs), stream=True)
-        else:
-            r = self._http.request(method, path, **kwargs)
+        try:
+            if stream:
+                r = self._http.send(self._http.build_request(method, path, **kwargs), stream=True)
+            else:
+                r = self._http.request(method, path, **kwargs)
+        except httpx2.InvalidURL as exc:
+            # __init__ has parsed the address of Gitea, so the fault is in what the caller has passed.
+            raise ToolError(f"nothing was sent, the params do not make a valid URL: {exc}") from exc
         duration_ms = int((time.perf_counter() - start) * 1000)
         status = r.status_code
         if status >= 500:

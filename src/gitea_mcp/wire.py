@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote
 
+from mcp_plinth import ToolError
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
@@ -121,7 +122,7 @@ def _text(path: str, content: bytes) -> str:
     try:
         return content.decode()
     except UnicodeDecodeError as exc:
-        raise ValueError(f"{path} is not UTF-8 text: {exc}") from exc
+        raise ToolError(f"{path} is not UTF-8 text: {exc}") from exc
 
 
 def _plain(
@@ -144,7 +145,7 @@ def _plain(
 def _query_texts(wire: str, value: Any) -> list[str]:
     if isinstance(value, list):
         if not value:
-            raise ValueError(f"{wire}: an empty list cannot be sent; omit it to not filter by it")
+            raise ToolError(f"{wire}: an empty list cannot be sent; omit it to not filter by it")
         return [text for item in value for text in _query_texts(wire, item)]
     return [str(value).lower() if isinstance(value, bool) else str(value)]
 
@@ -153,5 +154,5 @@ def segment(wire: str, value: Any) -> str:
     """`value` as one segment of a path."""
     # Empty and dot segments would lead to another endpoint, maybe one of another group.
     if value in ("", ".", ".."):
-        raise ValueError(f"{wire}: {value!r} does not name anything")
+        raise ToolError(f"{wire}: {value!r} does not name anything")
     return quote(str(value), safe="")

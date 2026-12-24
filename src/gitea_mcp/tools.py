@@ -10,8 +10,8 @@ from importlib.metadata import version as _pkg_version
 from typing import Annotated, Literal
 
 import httpx2
-from mcp_plinth import ROOT, APIError
-from pydantic import Field
+from mcp_plinth import ROOT, APIError, ToolError
+from pydantic import AfterValidator, Field
 
 from .client import ResponseTooLarge
 from .core import (
@@ -131,7 +131,7 @@ def _basic_auth_identity(username: str | None, password: str | None, scope: str)
     if not user:
         user = (get_client().get("/user") or {}).get("login")
     if not user or not pwd:
-        raise ValueError(
+        raise ToolError(
             "username/password unresolved - pass them as args, or ensure "
             f"GITEA_TOKEN is set and has {scope} (or all) scope"
         )
@@ -340,6 +340,13 @@ def get_media_file(
     return base64.b64encode(data).decode()
 
 
+def _decoded(content: str) -> bytes:
+    try:
+        return base64.b64decode(content)
+    except ValueError as exc:
+        raise ToolError(f"content is not Base64: {exc}") from exc
+
+
 # ── Tags and Releases ───────────────────────────────────────────────────────
 
 
@@ -360,7 +367,7 @@ def create_release_attachment(
             f"/repos/{owner}/{repo}/releases/{release_id}/assets",
             "attachment",
             name,
-            base64.b64decode(content),
+            _decoded(content),
             params={"name": name},
         )
     )
@@ -530,7 +537,7 @@ def create_issue_attachment(
             f"/repos/{owner}/{repo}/issues/{index}/assets",
             "attachment",
             filename,
-            base64.b64decode(content),
+            _decoded(content),
             params=build_payload(locals(), exclude=("owner", "repo", "index", "filename", "content")),
         )
     )
@@ -552,13 +559,24 @@ def create_issue_comment_attachment(
             f"/repos/{owner}/{repo}/issues/comments/{comment_id}/assets",
             "attachment",
             filename,
-            base64.b64decode(content),
+            _decoded(content),
             params=build_payload(locals(), exclude=("owner", "repo", "comment_id", "filename", "content")),
         )
     )
 
 
 # ── Actions / CI ─────────────────────────────────────────────────────────────
+
+
+def _compiles(pattern: str) -> str:
+    try:
+        re.compile(pattern)
+    except re.PatternError as exc:
+        raise ValueError(f"not a regular expression: {exc}") from exc
+    return pattern
+
+
+_Regex = Annotated[str, AfterValidator(_compiles)]
 
 
 def _grep_tail(text: str, filter: str | None, tail: int | None) -> str:
@@ -577,7 +595,7 @@ def get_workflow_job_logs(
     repo: str,
     job_id: int,
     tail: Annotated[int | None, Field(description="Return only the last N lines of log output. Set to 0 (or null) for the full log.")] = 200,
-    filter: Annotated[str | None, Field(description="Case-insensitive Python regex; only matching log lines are kept (e.g. 'error|fail|fatal'). Applied before `tail`.")] = None,
+    filter: Annotated[_Regex | None, Field(description="Case-insensitive Python regex; only matching log lines are kept (e.g. 'error|fail|fatal'). Applied before `tail`.")] = None,
 ):
     """Get logs for a workflow job.
 
@@ -593,8 +611,8 @@ def get_workflow_job_logs(
 _RUN_LOGS_MAX_BYTES = 20 * 2**20
 
 
-def _too_large(where: str, what: str) -> ValueError:
-    return ValueError(
+def _too_large(where: str, what: str) -> ToolError:
+    return ToolError(
         f"{where}: {what} exceeds the {_RUN_LOGS_MAX_BYTES // 2**20} MiB cap; "
         "read the jobs one by one with GetWorkflowJobLogs"
     )
@@ -634,7 +652,7 @@ def get_workflow_run_logs(
     repo: str,
     run_id: Annotated[int, Field(description="Internal run ID from GetWorkflowRuns (NOT run_number).")],
     tail: Annotated[int | None, Field(description="Per log file: return only the last N lines. Set to 0 (or null) for whole logs.")] = 100,
-    filter: Annotated[str | None, Field(description="Case-insensitive Python regex; per log file, only matching lines are kept (e.g. 'error|fail|fatal'). Applied before `tail`.")] = None,
+    filter: Annotated[_Regex | None, Field(description="Case-insensitive Python regex; per log file, only matching lines are kept (e.g. 'error|fail|fatal'). Applied before `tail`.")] = None,
 ):
     """Get the logs of a workflow run's latest attempt as text, one item per job log Gitea packs.
 

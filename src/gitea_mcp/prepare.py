@@ -7,7 +7,7 @@ import os
 import re
 from collections.abc import Collection
 
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 
 _BRIEF_MAX = int(os.environ.get("MCP_GITEA_BRIEF_MAX", "100"))
 

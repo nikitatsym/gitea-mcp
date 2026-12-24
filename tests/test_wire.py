@@ -9,14 +9,15 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import AgentSimulator, agent_session, mock_client
+from mcp_plinth import ToolError
 
 REPO = {"owner": "me", "repo": "proj"}
 
 
-def _failure(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str:
-    result = agent.outcome(group, operation, **params)
-    assert result.is_error
-    return result.content[0].text
+def _refusal(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str:
+    with pytest.raises(ToolError) as refusal:
+        agent.text(group, operation, **params)
+    return str(refusal.value)
 
 
 def test_a_redirect_is_an_error_that_names_the_new_place() -> None:
@@ -27,7 +28,7 @@ def test_a_redirect_is_an_error_that_names_the_new_place() -> None:
         return httpx2.Response(301, headers={"Location": "/api/v1/repos/me/renamed"})
 
     with agent_session(mock_client(handler)) as agent:
-        error = _failure(agent, "gitea_write", "RepoEdit", **REPO, description="new")
+        error = _refusal(agent, "gitea_write", "RepoEdit", **REPO, description="new")
 
     assert error.startswith("API 301 PATCH /repos/me/proj: nothing was done, Gitea redirects to")
     assert "/api/v1/repos/me/renamed" in error
@@ -65,16 +66,16 @@ def _unreachable(request: httpx2.Request) -> httpx2.Response:
 @pytest.mark.parametrize("name", ["", ".", ".."])
 def test_a_path_value_cannot_lead_to_another_endpoint(name) -> None:
     with agent_session(mock_client(_unreachable)) as agent:
-        error = _failure(agent, "gitea_admin_write", "AdminDeleteUser", username=name)
+        error = _refusal(agent, "gitea_admin_write", "AdminDeleteUser", username=name)
 
     assert error == f"username: {name!r} does not name anything"
 
 
 def test_a_raw_file_that_is_not_text_is_an_error() -> None:
     with agent_session(mock_client(lambda r: httpx2.Response(200, content=b"\xff\xfe"))) as agent:
-        error = _failure(agent, "gitea_read", "RepoGetRawFile", **REPO, filepath="logo.png")
+        error = _refusal(agent, "gitea_read", "RepoGetRawFile", **REPO, filepath="logo.png")
 
-    assert "/repos/me/proj/raw/logo.png is not UTF-8 text" in error
+    assert error.startswith("/repos/me/proj/raw/logo.png is not UTF-8 text: ")
 
 
 def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
@@ -91,7 +92,7 @@ def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
     with agent_session(mock_client(handler)) as agent:
         agent.op("gitea_delete", "RepoChangeAndDeleteFiles", **REPO, files=files)
         misspelled = [{"operation": "create", "path": "a", "contents": "x"}]
-        error = _failure(agent, "gitea_write", "RepoChangeFiles", **REPO, files=misspelled)
+        error = _refusal(agent, "gitea_write", "RepoChangeFiles", **REPO, files=misspelled)
 
     content = base64.b64encode("\u00e9\n".encode()).decode()
     assert bodies == [{"files": [files[0] | {"content": content}, files[1]]}]
@@ -107,4 +108,4 @@ def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
 )
 def test_a_file_and_a_directory_are_not_confused(operation, answer, advice) -> None:
     with agent_session(mock_client(lambda r: httpx2.Response(200, json=answer))) as agent:
-        assert _failure(agent, "gitea_read", operation, **REPO, filepath="docs") == advice
+        assert _refusal(agent, "gitea_read", operation, **REPO, filepath="docs") == advice

@@ -19,7 +19,7 @@ from conftest import (
     wait_for_pr_mergeable,
     wait_for_workflow_run,
 )
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 
 pytestmark = pytest.mark.integration
 

@@ -11,7 +11,7 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import AgentSimulator, agent_session, mock_client
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 from spec import AMENDMENTS, TABLE, endpoint_of, inputs_of, open_inputs
 
 REPO = {"owner": "me", "repo": "proj"}

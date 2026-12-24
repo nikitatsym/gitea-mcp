@@ -3,8 +3,7 @@
 from collections.abc import Collection
 from typing import Any
 
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp_plinth import APIError
+from mcp_plinth import APIError, ToolError
 
 from .config import NOT_PUBLIC
 from .core import get_client

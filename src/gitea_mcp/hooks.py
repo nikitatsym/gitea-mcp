@@ -7,7 +7,7 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 
 from .config import allow_public
 from .lookups import filters_exist, fork_is_private, label_ids, settings_have_effect
@@ -221,7 +221,7 @@ after("RepoGetFileContentsPost")(files_answer)
 def one_entry(result: Any, values: Values) -> Any:
     is_directory = isinstance(result, list)
     if is_directory:
-        raise ValueError(f"{values['filepath']} is a directory; list it with RepoGetDirContents")
+        raise ToolError(f"{values['filepath']} is a directory; list it with RepoGetDirContents")
     return result
 
 
@@ -229,5 +229,5 @@ def one_entry(result: Any, values: Values) -> Any:
 def directory(result: Any, values: Values) -> Any:
     is_directory = isinstance(result, list)
     if not is_directory:
-        raise ValueError(f"{values['filepath']} is not a directory; read it with RepoGetContents")
+        raise ToolError(f"{values['filepath']} is not a directory; read it with RepoGetContents")
     return result

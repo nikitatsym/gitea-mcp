@@ -8,7 +8,8 @@ from collections.abc import Callable, Iterator
 
 import httpx2
 import pytest
-from conftest import agent_session, mock_client
+from conftest import Crash, agent_session, mock_client
+from mcp_plinth import ToolError
 
 from gitea_mcp import tools
 
@@ -42,13 +43,21 @@ def _run_logs(handler: Handler, **params) -> list[dict[str, str]]:
         )
 
 
-def _failure(handler: Handler) -> str:
-    with agent_session(mock_client(handler)) as agent:
-        result = agent.outcome(
-            "gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run_id=42
-        )
-    assert result.is_error
-    return result.content[0].text
+def _failure(handler: Handler, kind: type[Exception]) -> str:
+    with agent_session(mock_client(handler)) as agent, pytest.raises(kind) as failure:
+        agent.text("gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run_id=42)
+    return str(failure.value)
+
+
+def _refusal(handler: Handler) -> str:
+    return _failure(handler, ToolError)
+
+
+def _crash(handler: Handler) -> str:
+    """The last line of the traceback, which must not have the token of the server."""
+    text = _failure(handler, Crash)
+    assert "test-token" not in text
+    return text.splitlines()[-1]
 
 
 def test_each_log_file_comes_back_as_text_under_giteas_name():
@@ -90,38 +99,38 @@ def test_files_sharing_a_name_are_read_one_by_one():
     assert [entry["log"] for entry in _run_logs(server)] == ["JOB SEVEN", "JOB EIGHT"]
 
 
-def test_a_file_that_is_not_utf8_is_an_error_naming_it():
+def test_a_file_that_is_not_utf8_is_a_crash_naming_it():
     server = _serve(_archive(("ci-build-101.log", b"prefix\xffsuffix\n")))
 
-    error = _failure(server)
+    error = _crash(server)
 
-    assert error.startswith("run 42 of me/proj: log file 'ci-build-101.log': ")
+    assert error.startswith("ValueError: run 42 of me/proj: log file 'ci-build-101.log': ")
     assert "can't decode byte 0xff" in error
 
 
-def test_a_corrupt_file_is_an_error_naming_it():
+def test_a_corrupt_file_is_a_crash_naming_it():
     archive = _archive(("ci-build-101.log", "intact log line\n"))
 
-    error = _failure(_serve(archive.replace(b"intact", b"broken")))
+    error = _crash(_serve(archive.replace(b"intact", b"broken")))
 
-    assert error.startswith("run 42 of me/proj: log file 'ci-build-101.log': ")
+    assert error.startswith("ValueError: run 42 of me/proj: log file 'ci-build-101.log': ")
     assert "Bad CRC-32" in error
 
 
-def test_an_archive_that_is_not_a_zip_is_an_error_naming_the_run():
-    error = _failure(_serve(b"<html>proxy error</html>"))
+def test_an_archive_that_is_not_a_zip_is_a_crash_naming_the_run():
+    error = _crash(_serve(b"<html>proxy error</html>"))
 
-    assert error.startswith("run 42 of me/proj: the log archive is not a readable zip: ")
+    assert error.startswith("ValueError: run 42 of me/proj: the log archive is not a readable zip: ")
 
 
 def test_a_run_without_logs_reports_giteas_404():
-    error = _failure(lambda request: httpx2.Response(404, json={"message": "logs not found"}))
+    error = _refusal(lambda request: httpx2.Response(404, json={"message": "logs not found"}))
 
     assert error.startswith(f"API 404 GET {LOGS_PATH}: ")
     assert "logs not found" in error
 
 
-def test_an_archive_past_the_cap_is_an_error_and_is_not_read_to_the_end(monkeypatch):
+def test_an_archive_past_the_cap_is_refused_and_is_not_read_to_the_end(monkeypatch):
     monkeypatch.setattr(tools, "_RUN_LOGS_MAX_BYTES", MIB)
     sent: list[int] = []
 
@@ -130,7 +139,7 @@ def test_an_archive_past_the_cap_is_an_error_and_is_not_read_to_the_end(monkeypa
             sent.append(i)
             yield b"x" * (MIB // 4)
 
-    error = _failure(lambda request: httpx2.Response(200, content=body()))
+    error = _refusal(lambda request: httpx2.Response(200, content=body()))
 
     assert error == (
         "run 42 of me/proj: the log archive exceeds the 1 MiB cap; "
@@ -139,7 +148,7 @@ def test_an_archive_past_the_cap_is_an_error_and_is_not_read_to_the_end(monkeypa
     assert len(sent) < 8
 
 
-def test_unpacked_logs_past_the_cap_together_are_an_error(monkeypatch):
+def test_unpacked_logs_past_the_cap_together_are_refused(monkeypatch):
     monkeypatch.setattr(tools, "_RUN_LOGS_MAX_BYTES", MIB)
     # Each file stays under the cap; the two together do not.
     half = "a" * (MIB // 2 + 1)
@@ -148,7 +157,7 @@ def test_unpacked_logs_past_the_cap_together_are_an_error(monkeypatch):
     )
     assert len(archive) < MIB
 
-    error = _failure(_serve(archive))
+    error = _refusal(_serve(archive))
 
     assert error == (
         "run 42 of me/proj: the unpacked log text exceeds the 1 MiB cap; "

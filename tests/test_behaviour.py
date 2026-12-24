@@ -15,7 +15,7 @@ from typing import Any
 import httpx2
 import pytest
 from conftest import ADMIN_PASS, ADMIN_USER, TESTS_DIR, AgentSimulator, agent_session
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 from spec import CODEGEN
 
 from gitea_mcp import GiteaClient, Settings, config, waits

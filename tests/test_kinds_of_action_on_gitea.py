@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from conftest import ADMIN_USER, AgentSimulator
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 
 pytestmark = pytest.mark.integration
 

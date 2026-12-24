@@ -55,7 +55,7 @@ class _Params(_Object):
 
     @classmethod
     def model_validate_json(cls, *args: Any, **kwargs: Any) -> Self:
-        """Refuse without repeating the other inputs: one may be a secret, and refusals are logged."""
+        """Say why, if the operation does not take an input that Gitea has."""
         try:
             return super().model_validate_json(*args, **kwargs)
         except ValidationError as exc:
@@ -63,7 +63,7 @@ class _Params(_Object):
                 InitErrorDetails(
                     type=PydanticCustomError("refused", "{why}", {"why": cls._why(error)}),
                     loc=error["loc"],
-                    input=sorted(got) if isinstance(got := error["input"], dict) else got,
+                    input=error["input"],
                 )
                 for error in exc.errors()
             ]

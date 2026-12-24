@@ -17,7 +17,7 @@ checks the operations against every endpoint of that release's Swagger spec.
 - Webhooks, deploy keys, notifications, wiki, packages
 - Admin endpoints for instance-level operations
 - **Meta-tools by kind of action** (`gitea_read` / `gitea_write` / `gitea_execute` / `gitea_delete` / `gitea_admin_read` / `gitea_admin_write`) — agents pick a tool surface by what an operation does, not by the HTTP verb
-- Per-param help with `operation='help' params={'search': 'foo'}` for substring filtering and cross-group hints
+- `help` lists the operations in a line each; with `params={'search': 'foo'}` it shows the parameters of those that match and names the matches in other groups
 - Zero-config install via `uvx`
 
 ## Quick Start
@@ -46,7 +46,7 @@ Or use the interactive **[Setup Page](https://nikitatsym.github.io/gitea-mcp/)**
 
 `gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. No authentication: put a gateway in front.
 
-The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances.
+The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances. Importing it does not turn on [crash reports](#errors): the host calls `mcp_plinth.report_crashes()` itself, once in each process.
 
 ## Configuration
 
@@ -55,8 +55,9 @@ The package can also be imported: `mcp`, `Settings`, the client class, and `clie
 | `GITEA_URL` | Yes | Base URL of your Gitea instance (e.g. `https://gitea.example.com`) |
 | `GITEA_TOKEN` | Yes | Personal access token with appropriate permissions. For `CreateUserAccessToken` self-rotation, must include `write:user` (or `all`) scope. |
 | `MCP_GITEA_BRIEF_MAX` | No | Max character length for the `<brief>summary</brief>` tag enforced on issue/PR bodies (default: `100`; `0` disables the requirement) |
+| `SENTRY_DSN` or `GLITCHTIP_DSN` | No | DSN of the Sentry or GlitchTip project that gets the [crashes](#errors) of the server. Without it they are only logged |
 
-By default, creating public repos and orgs is blocked — agents must pass `private=true` (a repo) or `visibility="private"` (an org) explicitly, and an edit cannot open one up. `help` and `schema` say so. A public repo cannot be forked either, because Gitea makes a fork as public as its source. To allow public repos, add `--allow-public` to the command args:
+By default, creating public repos and orgs is blocked — agents must pass `private=true` (a repo) or `visibility="private"` (an org) explicitly, and an edit cannot open one up. `help` with a `search` and `schema` say so. A public repo cannot be forked either, because Gitea makes a fork as public as its source. To allow public repos, add `--allow-public` to the command args:
 
 ```json
 "args": ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/gitea-mcp/simple", "gitea-mcp", "--allow-public"]
@@ -91,8 +92,8 @@ The ordinary operations refuse them and name the other one:
 Each meta-tool takes `operation` (PascalCase op name, or `help` / `schema`) plus `params` (dict):
 
 ```
-gitea_read(operation="help")                                                # list every op in this group
-gitea_read(operation="help", params={"search": "merge"})                    # filter by substring; surfaces cross-group hits
+gitea_read(operation="help")                                                # list every op in this group, a line each
+gitea_read(operation="help", params={"search": "merge"})                    # show the params of the ops that match; surfaces cross-group hits
 gitea_read(operation="schema", params={"op": "RepoGet"})                    # full JSON Schema for one op
 gitea_read(operation="RepoGet", params={"owner": "alice", "repo": "x"})     # invoke
 
@@ -113,8 +114,8 @@ not mention. Such a call is refused, and the error says what to pass:
 - so is an empty value that Gitea ignores, and an input that has no effect beside the others, such as
   `internal_tracker` without `has_issues` in `RepoEdit`.
 
-`help` and `schema` show these rules. The inputs that only Gitea can judge cost up to three reads
-before the request:
+`help` with a `search` and `schema` show these rules. The inputs that only Gitea can judge cost up to
+three reads before the request:
 
 | Operation | Input | Refused if |
 |---|---|---|
@@ -157,6 +158,18 @@ follow it: downloads and `OrgIsMember`.
 
 An operation is named after Gitea's `operationId`, and its inputs after Gitea's own names, except where
 such a name misleads: `UserListOAuth2Applications`, and `content` of a wiki page, which is plain text.
+
+### Errors
+
+A call that fails is refused or crashes:
+
+- A refusal is a message that says what is wrong: with the params, or an HTTP error of Gitea, or that
+  Gitea does not answer.
+- A crash is a bug, a wrong setup or an answer of Gitea that the server cannot read. The agent gets
+  the traceback, without credentials. The log has it too, and so has GlitchTip or Sentry if a DSN is
+  set: at most one event a minute for each operation and type of error.
+
+If the server cannot start, it only prints the traceback.
 
 ## Creating a Gitea API Token
 

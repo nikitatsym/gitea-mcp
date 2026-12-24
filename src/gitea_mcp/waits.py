@@ -4,7 +4,7 @@ import math
 import time
 from typing import Annotated, Any
 
-from mcp_plinth import UNSET, Unset, wait_until_done
+from mcp_plinth import UNSET, ToolError, Unset, wait_until_done
 from pydantic import Field
 
 from .core import get_client, gitea_read, server
@@ -43,7 +43,7 @@ async def workflow_runs_wait(
     within a minute ends the wait with an empty `result`. A run with the status `waiting` also
     ends it: the run is held until ApproveWorkflowRun."""
     if (run_id is UNSET) == (head_sha is UNSET):
-        raise ValueError("pass either run_id or head_sha")
+        raise ToolError("pass either run_id or head_sha")
     client = get_client()
     base = f"/repos/{owner}/{repo}"
     empty_since = math.inf

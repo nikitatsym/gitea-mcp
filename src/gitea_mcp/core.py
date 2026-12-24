@@ -7,7 +7,8 @@ from .config import Settings
 
 _USAGE = """
 
-operation='$help' lists the operations; params={'search': 'X'} narrows the list by name or description.
+operation='$help' lists the operations, a line each.
+operation='$help', params={'search': 'X'} shows the params of those with X in the name or description.
 operation='$schema', params={'op': '<OpName>'} describes one operation in full.
 operation='<OpName>', params={...} calls it; unknown and mistyped params are errors."""
 

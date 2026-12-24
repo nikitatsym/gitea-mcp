@@ -16,7 +16,7 @@ import os
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -25,6 +25,7 @@ import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from mcp.types import CallToolResult
+from mcp_plinth import ToolError
 from mcp_plinth.testing import Session, connect
 
 from gitea_mcp import GiteaClient, Settings
@@ -72,8 +73,15 @@ def pytest_collection_modifyitems(config, items):
 # ── Agent simulator ───────────────────────────────────────────────────────────
 
 
+class Crash(Exception):
+    """The agent got a traceback."""
+
+
 class AgentSimulator:
-    """Calls operations through an MCP session, as an agent does. A failed call raises ToolError."""
+    """Calls operations through an MCP session, as an agent does.
+
+    A refused call raises ToolError with the message, a broken one Crash with the traceback.
+    """
 
     def __init__(self, portal: BlockingPortal, session: Session) -> None:
         self._portal = portal
@@ -84,8 +92,16 @@ class AgentSimulator:
         arguments = {"operation": operation, "params": params}
         return self._portal.call(self._session.client.call_tool, group, arguments)
 
+    def _answer(self, call: Callable[..., Awaitable[str]], *args: Any) -> str:
+        try:
+            return self._portal.call(call, *args)
+        except ToolError as exc:
+            if str(exc).startswith("Traceback "):
+                raise Crash(str(exc)) from None
+            raise
+
     def text(self, group: str, operation: str, /, **params: Any) -> str:
-        return self._portal.call(self._session.call, group, operation, params)
+        return self._answer(self._session.call, group, operation, params)
 
     def op(self, group: str, operation: str, /, **params: Any) -> Any:
         """The parsed result of an operation, called in the group that the test expects."""
@@ -93,7 +109,7 @@ class AgentSimulator:
 
     def tool(self, name: str, /, **params: Any) -> Any:
         """The parsed result of a tool of its own, outside the groups."""
-        return json.loads(self._portal.call(self._session.tool, name, params))
+        return json.loads(self._answer(self._session.tool, name, params))
 
 
 @contextmanager

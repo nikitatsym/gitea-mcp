@@ -21,7 +21,7 @@ from urllib.parse import quote
 import httpx2
 import pytest
 from conftest import AgentSimulator, agent_session, mock_client
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 from spec import (
     TABLE,
     Input,
@@ -326,13 +326,12 @@ def test_null_is_refused_unless_gitea_gives_it_a_meaning(
     params = _case(operation, "required").params
     for field in open_inputs(operation):
         if not field.nullable:
-            # mcp-plinth reads "...Token: -" in the message as a credential and hides the dash.
-            with pytest.raises(ToolError, match=rf"(-|<redacted>) {field.name}(\.\S+)* - Input should be"):
+            with pytest.raises(ToolError, match=rf"  - {field.name}(\.\S+)* - Input should be"):
                 offline.text(TABLE[operation]["group"], operation, **params | {field.name: None})
 
 
 def test_an_empty_list_in_a_query_is_refused(offline: AgentSimulator) -> None:
-    with pytest.raises(ToolError, match="labels: an empty list cannot be sent; omit it"):
+    with pytest.raises(ToolError, match="^labels: an empty list cannot be sent; omit it"):
         offline.text("gitea_read", "RepoListPullRequests", owner="me", repo="proj", labels=[])
 
 

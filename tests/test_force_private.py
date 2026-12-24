@@ -16,7 +16,7 @@ import pytest
 from conftest import AgentSimulator, agent_session, mock_client
 from mcp.client import Client
 from mcp.client.stdio import StdioServerParameters
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp_plinth import ToolError
 from mcp_plinth.testing import Session
 
 from gitea_mcp import config
