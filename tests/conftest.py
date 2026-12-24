@@ -25,7 +25,7 @@ import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from mcp.types import CallToolResult
-from mcp_plinth import ToolError
+from mcp_plinth import LocalFiles, ToolError, use_files
 from mcp_plinth.testing import Session, connect
 
 from gitea_mcp import GiteaClient, Settings
@@ -249,19 +249,31 @@ def upload_generic_package(
     r.raise_for_status()
 
 
+def in_container(*command: str, stdin: str = "") -> str:
+    compose = ["docker", "compose", "-f", str(TESTS_DIR / "docker-compose.yml"), "exec", "-T", "-u", "git"]
+    command = (*compose, "gitea", *command)
+    return subprocess.run(command, input=stdin, check=True, stdout=subprocess.PIPE, text=True).stdout
+
+
+def sql(statements: str) -> list[str]:
+    script = f".timeout 10000\n.bail on\n{statements}"
+    return in_container("sqlite3", "/data/gitea/gitea.db", stdin=script).splitlines()
+
+
 def plant_bare_repo(owner: str, name: str) -> None:
     """Create an unadopted repo: a bare repository on disk with no database row, which the API cannot make."""
-    subprocess.run(
-        [
-            "docker", "compose", "-f", str(TESTS_DIR / "docker-compose.yml"),
-            "exec", "-T", "-u", "git", "gitea",
-            "git", "init", "--bare", "--quiet", f"/data/git/repositories/{owner}/{name}.git",
-        ],
-        check=True,
-    )
+    in_container("git", "init", "--bare", "--quiet", f"/data/git/repositories/{owner}/{name}.git")
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(scope="session", autouse=True)
+def answered_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The tests take and return files as a server over stdio does; this is where the answers go."""
+    directory = tmp_path_factory.mktemp("answers")
+    use_files(LocalFiles(directory))
+    return directory
 
 
 @pytest.fixture(scope="module")

@@ -91,7 +91,7 @@ def test_the_group_that_reads_does_not_promise_to_hide_private_repositories(text
 
 def test_the_readme_puts_operations_into_their_groups() -> None:
     of_group = {name: re.findall(r"`(\w+)`", _readme_row(name).rsplit("|", 2)[1]) for name in groups}
-    apart = dict(re.findall(r"^\|.*\| `(Repo\w+)` \| `(\w+)` \|$", README, re.MULTILINE))
+    apart = dict(re.findall(r"^\|.*\| `(Repo\w+)` \| `(gitea_\w+)` \|$", README, re.MULTILINE))
 
     assert all(of_group.values())
     told = {operation: group for group, names in of_group.items() for operation in names} | apart

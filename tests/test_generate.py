@@ -162,6 +162,52 @@ def test_a_form_that_would_be_lost_is_named_by_both_readers(read, form: str) -> 
         read(spec)
 
 
+PLACES = [{"name": "id", "in": "path", "type": "integer", "required": True}]
+IN_FORM = {"name": "part", "in": "formData", "type": "file", "required": True}
+FORM = ["multipart/form-data"]
+BODY = EDIT["parameters"][2]
+
+
+@pytest.mark.parametrize(
+    ("inputs", "consumes", "message", "known"),
+    [
+        ([IN_FORM | {"type": "string"}], FORM, r"ThingEdit\.part: a form is sent only with a file", False),
+        ([IN_FORM | {"required": False}], FORM, r"ThingEdit\.part: .*which has to be required", True),
+        ([IN_FORM | {"in": "query"}], FORM, r"ThingEdit\.part: a file is sent in a form, or in JSON", False),
+        ([IN_FORM, BODY], FORM, "ThingEdit: a form beside another body", False),
+        ([IN_FORM], ["application/octet-stream"], r"ThingEdit: .*as one of \['application/octet-stream'\]", False),
+        ([IN_FORM | {"in": "header"}], FORM, r"ThingEdit\.part: unknown place 'header'", False),
+    ],
+)
+def test_a_file_goes_alone_in_a_form(inputs, consumes, message: str, known: bool) -> None:
+    """The reader of the tests stops at the same, but for an input that an amendment can require."""
+    good, bad = (_with({}, parameters=PLACES + given, consumes=as_) for given, as_ in (([IN_FORM], FORM), (inputs, consumes)))
+
+    assert _generate(ROW, {}, good)[1]["operations"]["ThingEdit"]["body"] == "form"
+    reader.endpoints(good)
+    with pytest.raises(generate.Refused, match=f"^{message}"):
+        _generate(ROW, {}, bad)
+    if known:
+        reader.endpoints(bad)
+        return
+    with pytest.raises(reader.UnknownForm, match="^POST /things/{id}: "):
+        reader.endpoints(bad)
+
+
+@pytest.mark.parametrize(
+    ("amendment", "message"),
+    [
+        ({"type": "file"}, "a file is sent in a form, or in JSON as base64"),
+        ({"type": "file", "encoding": "base64"}, "`max_bytes` is for a file in base64, .* needs one"),
+        ({"type": "file", "encoding": "hex", "max_bytes": 9}, "unknown encoding 'hex' of file"),
+        ({"encoding": "base64", "max_bytes": 9}, "`max_bytes` is for a file in base64"),
+    ],
+)
+def test_a_file_inside_json_needs_base64_and_a_limit(amendment, message: str) -> None:
+    with pytest.raises(generate.Refused, match=rf"^ThingEdit\.note: {message}"):
+        _generate(ROW, {"ThingOption": {"note": amendment | {"reason": "r"}}})
+
+
 def test_operation_ids_that_give_one_name_are_refused() -> None:
     other = _at("paths", "/other", {"get": EDIT | {"operationId": "ThingEdit"}})
 

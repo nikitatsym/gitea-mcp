@@ -104,26 +104,16 @@ _CLIENT_VERBS = {
     "get": "GET",
     "get_text": "GET",
     "get_bytes_capped": "GET",
-    "download": "GET",
     "paginate": "GET",
     "post": "POST",
-    "upload": "POST",
     "put": "PUT",
     "patch": "PATCH",
     "delete": "DELETE",
 }
 _RAW_VERBS = {"_json", "request"}
-# Kwargs that carry transport detail, not wire field names: `headers` and
-# `content_type` set the request's shape, `files`/`field`/`filename`/`data`
-# name a multipart part rather than a body field the spec would list, `max_bytes`
-# caps how much of the response is read, and `auth` is the credential.
-_NO_PAYLOAD_KWARGS = {
-    "headers", "content", "content_type", "files", "field", "filename", "data", "max_bytes",
-    "follow_redirects", "auth",
-}
-# Verbs whose positional args after the path are transport, not wire fields:
-# `upload(path, field, filename, data)` names a multipart part.
-_TRANSPORT_POSITIONALS = frozenset({"upload"})
+# Kwargs that carry transport detail, not wire field names: `max_bytes` caps how
+# much of the response is read, and `auth` is the credential.
+_NO_PAYLOAD_KWARGS = {"max_bytes", "auth"}
 
 # Call plumbing the extractor already models; everything else that reaches
 # these markers inside a helper is a wire call hiding from the check.
@@ -588,7 +578,7 @@ class _OpExtractor:
             return None
         if self._unreadable_since(mark):
             return None
-        if extra and verb not in _TRANSPORT_POSITIONALS:
+        if extra:
             self._block(f"{verb}() passes a payload positionally")
         query: set[str] = set()
         body: set[str] = set()

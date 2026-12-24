@@ -1,6 +1,5 @@
 """Operations written by hand, for the endpoints that codegen/operations.toml does not have yet."""
 
-import base64
 import io
 import json
 import re
@@ -80,20 +79,6 @@ _MilestonePatch = Annotated[int | None, Field(description="Milestone integer ID 
 def gitea_version():
     """Get the Gitea MCP server version and service version."""
     return {"mcp": _pkg_version("gitea-mcp"), "service": get_client().get("/version")}
-
-
-# ── Users ────────────────────────────────────────────────────────────────────
-
-
-@op(gitea_write)
-def update_user_avatar(
-    image: Annotated[str, Field(description="Base64-encoded image bytes (PNG/JPEG). NOT a URL and NOT a file path — read the file and base64-encode its bytes.")],
-):
-    """Set the current user's avatar.
-
-    Gitea takes the picture as a base64 string in the JSON body
-    (UpdateUserAvatarOption), not as a multipart file upload."""
-    return unwrap_response(get_client().post("/user/avatar", json={"image": image}))
 
 
 # ── Access Tokens ────────────────────────────────────────────────────────────
@@ -204,24 +189,11 @@ def delete_user_access_token(
     user, pwd = _basic_auth_identity(username, password, "write:user")
     return unwrap_response(_basic_auth_request("DELETE", f"/users/{user}/tokens/{token}", user, pwd))
 
-# ── Repositories ─────────────────────────────────────────────────────────────
-
-
-@op(gitea_write)
-def update_repo_avatar(
-    owner: str,
-    repo: str,
-    image: Annotated[str, Field(description="Base64-encoded image file content (PNG/JPEG/GIF), NOT a URL and NOT a file path. Sent as a JSON body field — this endpoint is not a multipart upload.")],
-):
-    """Set a repository's avatar from a base64-encoded image."""
-    return _call("POST", "/repos/{owner}/{repo}/avatar", locals())
+# ── Webhooks ─────────────────────────────────────────────────────────────────
 
 
 def _hook_body(hook_type: str, config: dict, events: list, active: bool) -> dict:
     return {"type": hook_type, "config": config, "events": events, "active": active}
-
-
-# ── Webhooks ─────────────────────────────────────────────────────────────────
 
 
 @op(gitea_admin_write)
@@ -319,58 +291,6 @@ def get_files_contents_query(
         params["ref"] = ref
     found = get_client().get(f"/repos/{owner}/{repo}/file-contents", params=params)
     return files_answer(found, values)
-
-
-@op(gitea_read)
-def get_media_file(
-    owner: str,
-    repo: str,
-    filepath: Annotated[str, Field(description="Path of the file to get, optionally prefixed with a ref as '{ref}/{filepath}'. Slashes are part of the path and are passed through as-is.")],
-    ref: Annotated[str | None, Field(description="Branch / tag / commit SHA to read from. Defaults to the repo's default branch.")] = None,
-):
-    """Get a file, or its LFS object, from a repository.
-
-    This endpoint serves application/octet-stream, so the bytes are returned
-    BASE64-ENCODED as a string — an MCP result cannot carry raw bytes. Decode
-    before use. For text files prefer RepoGetRawFile, which returns plain text."""
-    params = build_payload(locals(), exclude=("owner", "repo", "filepath"))
-    data = get_client().download(
-        f"/repos/{owner}/{repo}/media/{filepath}", params=params or None
-    )
-    return base64.b64encode(data).decode()
-
-
-def _decoded(content: str) -> bytes:
-    try:
-        return base64.b64decode(content)
-    except ValueError as exc:
-        raise ToolError(f"content is not Base64: {exc}") from exc
-
-
-# ── Tags and Releases ───────────────────────────────────────────────────────
-
-
-@op(gitea_write)
-def create_release_attachment(
-    owner: str,
-    repo: str,
-    release_id: int,
-    name: Annotated[str, Field(description="Filename the attachment is published under, e.g. 'gitea-mcp-1.0.0.tar.gz'. Gitea may reject extensions its attachment allowlist forbids (400).")],
-    content: Annotated[str, Field(description="Base64-encoded file content. An MCP client cannot send raw bytes, so encode the file first; it is decoded here and uploaded as multipart/form-data.")],
-):
-    """Upload a file as an attachment on a release.
-
-    Sent as multipart/form-data under the `attachment` field, with `name` as
-    the published filename. Oversized files are rejected by Gitea with 413."""
-    return unwrap_response(
-        get_client().upload(
-            f"/repos/{owner}/{repo}/releases/{release_id}/assets",
-            "attachment",
-            name,
-            _decoded(content),
-            params={"name": name},
-        )
-    )
 
 
 # ── Issues ───────────────────────────────────────────────────────────────────
@@ -515,56 +435,6 @@ def remove_issue_block(
     )
 
 
-# Issue and issue-comment attachments take the same multipart trio; Gitea's two
-# endpoints differ only in what the file hangs off.
-_AttachmentFilename = Annotated[str, Field(description="Filename to send in the multipart part, e.g. 'trace.log'. Used as the display name when `name` is omitted.")]
-_AttachmentContent = Annotated[str, Field(description="Base64-encoded file content. An MCP client cannot send raw bytes, so encode first; the op decodes before upload.")]
-_AttachmentName = Annotated[str | None, Field(description="Display name to store the attachment under, overriding `filename`. Sent as a QUERY param, per Gitea's spec.")]
-
-@op(gitea_write)
-def create_issue_attachment(
-    owner: str,
-    repo: str,
-    index: int,
-    filename: _AttachmentFilename,
-    content: _AttachmentContent,
-    name: _AttachmentName = None,
-):
-    """Attach a file to an issue. Content is sent base64-encoded and decoded here."""
-    # build_payload omits an absent query name; the file stays in the multipart part.
-    return unwrap_response(
-        get_client().upload(
-            f"/repos/{owner}/{repo}/issues/{index}/assets",
-            "attachment",
-            filename,
-            _decoded(content),
-            params=build_payload(locals(), exclude=("owner", "repo", "index", "filename", "content")),
-        )
-    )
-
-
-@op(gitea_write)
-def create_issue_comment_attachment(
-    owner: str,
-    repo: str,
-    comment_id: Annotated[int, Field(description="Comment ID (int64) from IssueGetComments — NOT the issue index.")],
-    filename: _AttachmentFilename,
-    content: _AttachmentContent,
-    name: _AttachmentName = None,
-):
-    """Attach a file to an issue comment. Content is sent base64-encoded and decoded here."""
-    # build_payload omits an absent query name; the file stays in the multipart part.
-    return unwrap_response(
-        get_client().upload(
-            f"/repos/{owner}/{repo}/issues/comments/{comment_id}/assets",
-            "attachment",
-            filename,
-            _decoded(content),
-            params=build_payload(locals(), exclude=("owner", "repo", "comment_id", "filename", "content")),
-        )
-    )
-
-
 # ── Actions / CI ─────────────────────────────────────────────────────────────
 
 
@@ -677,43 +547,6 @@ def get_workflow_run_logs(
     ]
 
 
-@op(gitea_read)
-def download_action_artifact(
-    owner: str,
-    repo: str,
-    artifact_id: Annotated[int, Field(description="Artifact ID from GetArtifacts / GetArtifactsOfRun (NOT the artifact name).")],
-):
-    """Download an artifact's zip, returned base64-encoded under `zip_base64`.
-
-    Gitea answers this endpoint with a 302 to a short-lived signed URL, which
-    may live on a different host (object storage) than the API; the redirect is
-    followed and the signature in that URL is what authenticates the second
-    hop. An expired artifact still has metadata but no content."""
-    data = get_client().download(
-        f"/repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip"
-    )
-    return {
-        "artifact_id": artifact_id,
-        "size_in_bytes": len(data),
-        "zip_base64": base64.b64encode(data).decode(),
-    }
-
-
-# ── Organizations ────────────────────────────────────────────────────────────
-
-
-@op(gitea_write)
-def update_org_avatar(
-    org: str,
-    image: Annotated[str, Field(description="Base64-encoded image file content (PNG/JPEG/GIF) — the bytes of the file, base64-encoded into a string. NOT a URL and NOT a file path; Gitea decodes it server-side.")],
-):
-    """Set an organization's avatar from a base64-encoded image.
-
-    The image travels as a base64 string inside the JSON body, not as a
-    multipart file upload. Returns no body on success."""
-    return _call("POST", "/orgs/{org}/avatar", locals())
-
-
 # ── Admin ────────────────────────────────────────────────────────────────────
 
 
@@ -733,17 +566,6 @@ def admin_create_hook(
 
 # ── Misc ─────────────────────────────────────────────────────────────────────
 
-
-@op(gitea_read)
-def get_repo_archive(
-    owner: str,
-    repo: str,
-    archive: Annotated[str, Field(description="Archive ref + format, e.g. 'main.tar.gz', 'main.zip', 'v1.2.0.tar.gz', '<commit-sha>.zip'. Extension chooses the format.")],
-):
-    """Get an archive of a repository. archive should be like 'main.tar.gz' or 'main.zip'."""
-    return get_client().get_text(
-        f"/repos/{owner}/{repo}/archive/{archive}", follow_redirects=True
-    )
 
 @op(gitea_read)
 def list_repo_refs(

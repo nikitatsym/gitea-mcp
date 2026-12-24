@@ -67,14 +67,20 @@ class GiteaClient:
             raise ValueError("GITEA_URL and GITEA_TOKEN must be set")
         return self.get("/version")
 
-    def request(self, method: str, path: str, *, stream: bool = False, **kwargs) -> httpx2.Response:
-        """Send one request; with `stream` the body is left unread and the caller closes the response."""
+    def request(
+        self, method: str, path: str, *, stream: bool = False, follow_redirects: bool = False, **kwargs
+    ) -> httpx2.Response:
+        """Send one request; with `stream` the body is left unread and the caller closes the response.
+
+        On a redirect to another server httpx2 leaves the token out.
+        """
         start = time.perf_counter()
         try:
             if stream:
-                r = self._http.send(self._http.build_request(method, path, **kwargs), stream=True)
+                asked = self._http.build_request(method, path, **kwargs)
+                r = self._http.send(asked, stream=True, follow_redirects=follow_redirects)
             else:
-                r = self._http.request(method, path, **kwargs)
+                r = self._http.request(method, path, follow_redirects=follow_redirects, **kwargs)
         except httpx2.InvalidURL as exc:
             # __init__ has parsed the address of Gitea, so the fault is in what the caller has passed.
             raise ToolError(f"nothing was sent, the params do not make a valid URL: {exc}") from exc
@@ -89,7 +95,9 @@ class GiteaClient:
         _log.log(level, "%s %s %d %dms", method, path, status, duration_ms)
         if status >= 400:
             r.read()
-            raise APIError(status, method, path, r.text)
+            # After a redirect it may be another server that refuses, and the query has its signature.
+            refused = str(r.url.copy_with(query=None)) if r.history else path
+            raise APIError(status, method, refused, r.text)
         if status >= 300:
             r.close()
             where = r.headers.get("location")
@@ -207,8 +215,8 @@ class GiteaClient:
     def delete(self, path: str, params: dict | None = None):
         return self._json("DELETE", path, params=params)
 
-    def get_text(self, path: str, params: dict | None = None, **kwargs) -> str:
-        return self.request("GET", path, params=params, **kwargs).text
+    def get_text(self, path: str) -> str:
+        return self.request("GET", path).text
 
     def get_bytes_capped(self, path: str, *, max_bytes: int) -> bytes:
         """Raw response body, read in chunks; ResponseTooLarge once it passes `max_bytes`."""
@@ -224,23 +232,3 @@ class GiteaClient:
         finally:
             r.close()
         return b"".join(chunks)
-
-    def download(self, path: str, params: dict | None = None) -> bytes:
-        """GET a file that the API may serve via redirect, returning the bytes it lands on.
-
-        Other redirects are errors: httpx2 strips the Authorization header on a
-        cross-origin hop, and a renamed repository redirects writes too. The
-        endpoints that need this hand out a short-lived signed URL whose
-        signature IS the credential, which is why dropping the header there is
-        correct.
-        """
-        return self.request("GET", path, params=params, follow_redirects=True).content
-
-    def upload(self, path: str, field: str, filename: str, data: bytes, params: dict | None = None):
-        """POST one `multipart/form-data` file part.
-
-        Gitea's attachment endpoints take the file under a fixed field name
-        (`attachment`) and read the display name from a query param, not from
-        the part. httpx2 sets the multipart Content-Type and boundary itself.
-        """
-        return self._json("POST", path, files={field: (filename, data)}, params=params)

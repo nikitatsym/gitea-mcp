@@ -61,7 +61,7 @@ _USED |= {"additionalProperties", "x-deprecated"}
 # These come from the amendments.
 _RULES = ("needed_if", "only_if", "not_with")
 _AMENDED = {"x-nullable", "x-encoding", "x-items", "x-keys", "x-empty", "x-name", "x-every_key"}
-_AMENDED |= {"x-unless_public"} | {f"x-{key}" for key in _RULES}
+_AMENDED |= {"x-unless_public", "x-max_bytes"} | {f"x-{key}" for key in _RULES}
 # Says nothing about the value; uniqueItems stands only on strings, where it means nothing.
 _IGNORED = {"name", "in", "required", "x-go-name", "x-go-package", "x-go-enum-desc", "example"}
 _IGNORED |= {"uniqueItems"}
@@ -78,7 +78,8 @@ _OBJECT = {"type", "properties", "required"} | _ABOUT
 _ROW_KEYS = {"group", "endpoint", "renamed", "doc", "closed", "fixed", "extra", "response"}
 _ROW_KEYS |= {"page_size", "end", "redirects", "whole", "amend"}
 _AMENDMENT_KEYS = {"name", "type", "required", "nullable", "encoding", "items", "schema", "query"}
-_AMENDMENT_KEYS |= {"enum", "keys", "every_key", "empty", "unless_public", *_RULES, "doc", "reason"}
+_AMENDMENT_KEYS |= {"enum", "keys", "every_key", "empty", "max_bytes", "unless_public", *_RULES}
+_AMENDMENT_KEYS |= {"doc", "reason"}
 
 # By the content types an endpoint declares; "either" leaves it to the answer's Content-Type.
 _RESPONSES = {
@@ -385,7 +386,7 @@ class Generator:
             if place == "body":
                 body = parameter
                 continue
-            if place not in ("path", "query"):
+            if place not in ("path", "query", "formData"):
                 raise Refused(f"{where}: unknown place {place!r}")
             many = parameter.get("type") == "array"
             if many and (place, parameter.get("collectionFormat")) != ("query", "multi"):
@@ -398,10 +399,18 @@ class Generator:
             field, how = self._field(parameter, required, where, wire)
             if place == "path" and wire in ("owner", "repo"):
                 field.pop("doc", None)  # repeats the name
+            if place == "formData":
+                if field["type"] != "file" or not required:
+                    raise Refused(f"{where}: a form is sent only with a file, which has to be required")
+                place = "form"
             entries.append(_entry(wire, place, parameter, field, how))
+        consumes = endpoint.get("consumes", ["application/json"])
+        if any(entry["in"] == "form" for entry in entries):
+            if body is not None or "multipart/form-data" not in consumes:
+                raise Refused(f"{name}: a form beside another body, or as one of {consumes}")
+            return entries, "form"
         if body is None:
             return entries, None
-        consumes = endpoint.get("consumes", ["application/json"])
         if consumes == ["text/plain"] and body["schema"] == {"type": "string"}:
             wire = body["name"]
             schema = {"type": "string", "description": body.get("description", "")}
@@ -431,7 +440,8 @@ class Generator:
         self, schema: dict[str, Any], required: bool, where: str, wire: str
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         name = schema.get("x-name") or public_name(wire)
-        field: dict[str, Any] = {"name": name, "type": self._type(schema, where)}
+        is_file = schema.get("type") == "file"
+        field: dict[str, Any] = {"name": name, "type": "file" if is_file else self._type(schema, where)}
         if required:
             field["required"] = True
         if schema.get("x-nullable"):
@@ -451,6 +461,9 @@ class Generator:
         if advice := schema.get("x-empty"):
             field["empty"] = advice
             doc.append(f"Not {0 if field['type'] == 'int' else 'empty'}: {advice}")
+        if max_bytes := schema.get("x-max_bytes"):
+            field["max_bytes"] = max_bytes
+            doc.append(f"At most {max_bytes} bytes")
         if limit := schema.get("x-unless_public"):
             if limit.keys() - {"is", "required"} or limit.get("is") not in _values(field["type"]):
                 raise Refused(f"{where}: `unless_public` does not fit the input")
@@ -462,9 +475,13 @@ class Generator:
             field["doc"] = f"{text}."
         how = {}
         if encoding := schema.get("x-encoding"):
-            if encoding != "base64" or field["type"] != "string":
+            if encoding != "base64" or field["type"] not in ("string", "file"):
                 raise Refused(f"{where}: unknown encoding {encoding!r} of {field['type']}")
             how["encoding"] = encoding
+        if is_file and not encoding and schema.get("in") != "formData":
+            raise Refused(f"{where}: a file is sent in a form, or in JSON as base64")
+        if bool(max_bytes) != bool(is_file and encoding):
+            raise Refused(f"{where}: `max_bytes` is for a file in base64, which is read whole, and it needs one")
         return field, how
 
     def _type(self, schema: dict[str, Any], where: str) -> Any:
@@ -566,7 +583,7 @@ class Generator:
     def _response(self, name: str, endpoint: dict[str, Any], decided: str | None) -> str:
         produces = endpoint.get("produces", ["application/json"])
         by_spec = _RESPONSES.get(tuple(sorted(produces)))
-        if decided not in (None, "json", "text") or decided == by_spec is not None:
+        if decided not in (None, "json", "text", "file") or decided == by_spec is not None:
             raise Refused(f"{name}: `response` is unknown or repeats the spec")
         if (response := decided or by_spec) is None:
             raise Refused(f"{name}: unknown response type {produces}; decide it in the table")

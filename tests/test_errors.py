@@ -9,7 +9,6 @@ from mcp_plinth import ToolError
 
 READ, WRITE = "gitea_read", "gitea_write"
 REPO = {"owner": "me", "repo": "proj"}
-NOT_BASE64 = {"content": "abc"}
 NOT_A_REGEX = {"filter": "error("}
 
 
@@ -18,10 +17,7 @@ NOT_A_REGEX = {"filter": "error("}
     [
         (READ, "GetWorkflowJobLogs", {"job_id": 1} | NOT_A_REGEX, "  - filter - .*not a regular expression: missing "),
         (READ, "GetWorkflowRunLogs", {"run_id": 1} | NOT_A_REGEX, "  - filter - .*not a regular expression: missing "),
-        (WRITE, "CreateIssueAttachment", {"index": 1, "filename": "a"} | NOT_BASE64, "^content is not Base64: "),
-        (WRITE, "CreateIssueCommentAttachment", {"comment_id": 1, "filename": "a"} | NOT_BASE64, "^content is not Base64: "),
-        (WRITE, "CreateReleaseAttachment", {"release_id": 1, "name": "a"} | NOT_BASE64, "^content is not Base64: "),
-        (READ, "GetMediaFile", {"filepath": "a\n"}, "^nothing was sent, the params do not make a valid URL: Invalid "),
+        (WRITE, "IssueCreateIssueAttachment", {"index": 1, "attachment": {"file": "file:///no/such"}}, "  - attachment - .*There is no file /no/such "),
         (READ, "GetFilesContentsQuery", {"files": ["a" * 70_000]}, "^nothing was sent, .*: URL.* too long$"),
     ],
 )

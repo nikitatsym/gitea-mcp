@@ -42,6 +42,8 @@ class Input:
     required: bool
     nullable: bool
     encoding: str | None
+    max_bytes: int | None
+    """The size over which a file is refused."""
     deprecated: bool
     empty: str
     """Why an empty value is refused, or "" if it is not."""
@@ -82,6 +84,19 @@ def _read(kind: str, node: Any, where: str) -> None:
         raise UnknownForm(f"{where}: {odd} in the place of {kind}")
 
 
+def _read_places(raw: dict[str, Any], where: str) -> None:
+    """A file goes in a form of its own, and nothing else does."""
+    places = {parameter["name"]: parameter["in"] for parameter in raw.get("parameters", [])}
+    files = {p["name"] for p in raw.get("parameters", []) if p.get("type") == "file"}
+    form = {name for name, place in places.items() if place == "formData"}
+    if odd := set(places.values()) - {"path", "query", "body", "formData"}:
+        raise UnknownForm(f"{where}: inputs in {sorted(odd)}")
+    if files != form:
+        raise UnknownForm(f"{where}: {sorted(files ^ form)} is a file outside a form, or no file in one")
+    if form and ("body" in places.values() or "multipart/form-data" not in raw.get("consumes", [])):
+        raise UnknownForm(f"{where}: a form that is not the whole body")
+
+
 def _read_schemas(schemas: list[tuple[str, Any]]) -> None:
     """Read the named schemas and all that they hold."""
     while schemas:
@@ -117,6 +132,7 @@ def endpoints(spec: dict[str, Any]) -> dict[str, Endpoint]:
                 _read("body" if parameter.get("in") == "body" else "input", parameter, named)
                 schemas += [(named, parameter["schema"])] if "schema" in parameter else []
             answers += [(f"{where} {code}", answer) for code, answer in raw["responses"].items()]
+            _read_places(raw, where)
             endpoint = Endpoint(raw["operationId"], method.upper(), path, raw)
             if (same := found.setdefault(endpoint.id, endpoint)) is not endpoint:
                 raise UnknownForm(f"{where}: {endpoint.id} is also {same.method} {same.path}")
@@ -182,6 +198,7 @@ def _input(
         required=amended.get("required", required),
         nullable=amended.get("nullable", False),
         encoding=amended.get("encoding"),
+        max_bytes=amended.get("max_bytes"),
         deprecated=schema.get("x-deprecated", False),
         empty=amended.get("empty", ""),
         every_key=amended.get("every_key", ""),
@@ -221,6 +238,10 @@ def has_body(endpoint: Endpoint) -> bool:
     return any(p["in"] == "body" for p in _parameters(endpoint))
 
 
+def has_form(endpoint: Endpoint) -> bool:
+    return any(p["in"] == "formData" for p in _parameters(endpoint))
+
+
 def inputs_of(endpoint: Endpoint, own: dict[str, Any] | None = None) -> Iterator[Input]:
     """`own` are the amendments of one operation of the endpoint."""
     changes = AMENDMENTS.get(endpoint.id, {}), own or {}
@@ -245,8 +266,8 @@ def open_inputs(operation: str) -> list[Input]:
 
 def _answer(endpoint: Endpoint) -> dict[str, Any]:
     """The schema of the successful answer, or {} if there is none."""
-    code = min(code for code in endpoint.raw["responses"] if code.startswith("2"))
-    response = endpoint.raw["responses"][code]
+    codes = [code for code in endpoint.raw["responses"] if code.startswith("2")]
+    response = endpoint.raw["responses"][min(codes)] if codes else {}
     if "$ref" in response:
         response = SPEC["responses"][response["$ref"].rsplit("/", 1)[1]]
     return resolve(response.get("schema", {}))[1]

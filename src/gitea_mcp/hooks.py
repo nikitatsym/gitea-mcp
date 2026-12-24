@@ -10,6 +10,7 @@ from typing import Any
 from mcp_plinth import ToolError
 
 from .config import allow_public
+from .core import get_client
 from .lookups import filters_exist, fork_is_private, label_ids, settings_have_effect
 from .prepare import (
     files_answer,
@@ -25,6 +26,7 @@ from .prepare import (
     slim_workflow_runs,
     validate_brief,
 )
+from .wire import save_file
 
 Values = dict[str, Any]
 Before = Callable[[Values], None]
@@ -80,6 +82,12 @@ def pull_request_has_a_brief(values: Values) -> None:
 def new_text_has_a_brief(values: Values) -> None:
     if "body" in values:
         validate_brief(values["body"])
+
+
+@before("IssueCreateIssueAttachment", "IssueCreateIssueCommentAttachment", "RepoCreateReleaseAttachment")
+def attachment_keeps_its_name(values: Values) -> None:
+    # In the form httpx2 changes a name with " or a line break, in the query it does not.
+    values.setdefault("name", values["attachment"].name)
 
 
 @before("RepoEdit")
@@ -215,6 +223,14 @@ def sum_up_all_statuses(result: Any, values: Values) -> Any:
 
 
 after("RepoGetFileContentsPost")(files_answer)
+
+
+@after("IssueDownloadIssueAttachment", "IssueDownloadIssueCommentAttachment", "RepoDownloadReleaseAttachment")
+def attached_file(result: Any, values: Values) -> Any:
+    # Gitea names the host of its ROOT_URL here, and the token is only for that of GITEA_URL.
+    client = get_client()
+    _, _, file = result["browser_download_url"].rpartition("/attachments/")
+    return save_file(client, "GET", f"{client.base_url}/attachments/{file}", follow_redirects=True)
 
 
 @after("RepoGetContents")

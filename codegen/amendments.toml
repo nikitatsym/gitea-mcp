@@ -2,10 +2,12 @@
 # definition is used, [operationId.input] a path or query input, or a body field for this operation.
 #
 #   name      the name for callers, where Gitea's own one misleads them
-#   type      the JSON type, where the spec's one is not what the handler parses
+#   type      the JSON type, where the spec's one is not what the handler parses; "file" for a file
+#             inside JSON
 #   required  true or false
 #   nullable  true if null means something other than an omitted field
-#   encoding  "base64": a caller passes plain text, the server encodes it
+#   encoding  "base64": a caller passes plain text or a file, the server encodes it
+#   max_bytes refuse a larger file before it is read; needed for a file in base64, which is read whole
 #   items     the types of a list's items; all items of one list are of the same type
 #   enum      the values that the handler knows, where it does not refuse others; of a list or a
 #             map, those of its items
@@ -521,6 +523,22 @@ only_if = { sha = "given" }
 reason = "Without sha the handler creates the file and removes the one at from_path unchecked (routers/api/v1/repo/file.go)."
 doc = "The path to move the file from; sha is then of the file there."
 
+[UpdateRepoAvatarOption.image]
+type = "file"
+encoding = "base64"
+max_bytes = 1048576
+required = true
+reason = "The handler decodes an image from base64 and refuses to go without one (modules/structs/repo.go). It takes any size; the limit is what Gitea allows in its own form by default, AVATAR_MAX_FILE_SIZE (modules/setting/picture.go)."
+doc = "A PNG, JPEG, GIF or WebP image, by default of at most 4096x4096 pixels."
+
+[UpdateUserAvatarOption.image]
+type = "file"
+encoding = "base64"
+max_bytes = 1048576
+required = true
+reason = "The handler decodes an image from base64 and refuses to go without one (modules/structs/user.go). It takes any size; the limit is what Gitea allows in its own form by default, AVATAR_MAX_FILE_SIZE (modules/setting/picture.go)."
+doc = "A PNG, JPEG, GIF or WebP image, by default of at most 4096x4096 pixels."
+
 [UpdateVariableOption.description]
 required = true
 reason = "Omitted, the handler clears it (routers/api/v1/repo/action.go)."
@@ -582,6 +600,10 @@ type = "integer"
 reason = "The handler parses it as an int64 path parameter."
 
 [deleteUserRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[downloadArtifact.artifact_id]
 type = "integer"
 reason = "The handler parses it as an int64 path parameter."
 
@@ -685,6 +707,20 @@ doc = "Leave `pull_requests` of the full runs empty. The short ones, with brief 
 [issueAddLabel.labels]
 empty = "pass a label to add"
 reason = "The handler adds nothing and answers with success (routers/api/v1/repo/issue_label.go)."
+
+[issueCreateIssueAttachment.attachment]
+doc = "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."
+
+[issueCreateIssueAttachment.name]
+empty = "omit it to keep the name of the file"
+reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/issue_attachment.go)."
+
+[issueCreateIssueCommentAttachment.attachment]
+doc = "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."
+
+[issueCreateIssueCommentAttachment.name]
+empty = "omit it to keep the name of the file"
+reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/issue_comment_attachment.go)."
 
 [issueDeleteIssueAttachment.attachment_id]
 doc = "The id of the attachment, not its uuid."
@@ -842,6 +878,15 @@ doc = "The id of the label, not its name."
 [repoCreatePullReviewCommentReply.id]
 doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
 
+[repoCreateReleaseAttachment.attachment]
+required = true
+reason = "The spec leaves it out for a body of application/octet-stream; in a form the handler fails without it (routers/api/v1/repo/release_attachment.go)."
+doc = "Gitea has limits of its own for releases, which no operation shows; those of GetGeneralAttachmentSettings are for issues."
+
+[repoCreateReleaseAttachment.name]
+empty = "omit it to keep the name of the file"
+reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/release_attachment.go)."
+
 [repoDeleteGitHook.id]
 doc = "The name of the hook: pre-receive, update or post-receive."
 
@@ -866,6 +911,9 @@ doc = "Include the number of added and deleted lines of each commit. Omitted, on
 [repoGetAllCommits.verification]
 doc = "Include the verification of the signature of each commit. Omitted, only the full commits have it."
 
+[repoGetArchive.archive]
+doc = "A branch, a tag or a commit with the format as its extension: main.tar.gz, v1.2.0.zip or main.bundle."
+
 [repoGetContentsExt.filepath]
 required = false
 reason = "Gitea also serves contents-ext without a path, for the root (routers/api/v1/api.go)."
@@ -878,6 +926,9 @@ doc = "The name of the hook: pre-receive, update or post-receive."
 doc = "The remote_name from RepoListPushMirrors, not the URL."
 
 [repoGetRawFile.filepath]
+doc = "Path of the file in the repository."
+
+[repoGetRawFileOrLFS.filepath]
 doc = "Path of the file in the repository."
 
 [repoGetReleaseAttachment.attachment_id]

@@ -12,7 +12,7 @@ from importlib.resources import files
 from types import GenericAlias
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from mcp_plinth import UNSET, Group, Operation
+from mcp_plinth import UNSET, Group, InputFile, Operation
 from pydantic import (
     AfterValidator,
     AwareDatetime,
@@ -37,6 +37,7 @@ _SCALARS: dict[str, Any] = {
     "bool": bool,
     "datetime": AwareDatetime,  # Gitea refuses a time without an offset
     "date": date,
+    "file": InputFile,
 }
 
 
@@ -80,6 +81,13 @@ def _not_empty(advice: str, value: Any) -> Any:
         return value
     what = "0" if value == 0 else "empty"
     raise PydanticCustomError("empty", "must not be {what}: {advice}", {"what": what, "advice": advice})
+
+
+def _not_larger(max_bytes: int, value: InputFile) -> InputFile:
+    if value.size > max_bytes:
+        sizes = {"size": value.size, "max_bytes": max_bytes}
+        raise PydanticCustomError("too_large", "has {size} bytes, more than the limit of {max_bytes}", sizes)
+    return value
 
 
 def _every_key(keys: list[str], advice: str, value: dict[str, Any]) -> dict[str, Any]:
@@ -170,6 +178,8 @@ class _Models:
         if advice := field.get("empty"):
             kind = Annotated[kind, AfterValidator(functools.partial(_not_empty, advice))]
             extra[_NOT_EMPTY[type_ if isinstance(type_, str) else next(iter(type_))]] = 1
+        if max_bytes := field.get("max_bytes"):
+            kind = Annotated[kind, AfterValidator(functools.partial(_not_larger, max_bytes))]
         if advice := field.get("every_key"):
             keys = type_["map"][0]["enum"]
             kind = Annotated[kind, AfterValidator(functools.partial(_every_key, keys, advice))]

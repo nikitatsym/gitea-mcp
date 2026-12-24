@@ -1463,14 +1463,6 @@ jobs:
         )
         assert isinstance(result, list)
 
-    def test_199_get_repo_archive(self, agent):
-        """Agent downloads a repo archive."""
-        result = agent.text("gitea_read", "GetRepoArchive",
-            owner=self.owner, repo=self.repo_name,
-            archive="main.tar.gz",
-        )
-        assert len(result) > 0
-
     def test_200_get_repo_git_notes(self, agent):
         """Agent asks for a git note on a commit that has none."""
         commits = agent.op("gitea_read", "RepoGetAllCommits", owner=self.owner, repo=self.repo_name)

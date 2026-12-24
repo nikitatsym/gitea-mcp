@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 from conftest import AgentSimulator
-from mcp_plinth.operation import params_schema
+from mcp_plinth.files import file_schema
+from mcp_plinth.operation import shown_schema
 from spec import (
     ENDPOINTS,
     TABLE,
@@ -67,6 +68,7 @@ def _to_tell(field: Input) -> Iterator[str]:
     """What the description must say of the limits that a caller cannot see in the types."""
     yield field.empty
     yield field.every_key
+    yield f"At most {field.max_bytes} bytes" if field.max_bytes else ""
     yield from field.schema.get("propertyNames", {}).get("enum", ())
     yield from field.not_with
     for conditions in (field.needed_if, field.only_if):
@@ -81,6 +83,8 @@ def _type(where: str, seen: dict[str, Any], schema: dict[str, Any], defs: Any) -
     _, target = resolve(schema)
     if "properties" in target:
         return _object(where, seen, fields_of(schema), defs)
+    if target["type"] == "file":
+        return [] if seen == file_schema() else [f"{where}: does not take a file, but {seen}"]
     date = target.get("format") if target.get("format") in ("date-time", "date") else None
     limits = {key: target.get(key) for key in _LIMITS} | {"format": date}
     problems = [
@@ -134,7 +138,7 @@ def test_with_allow_public_the_schemas_leave_the_choice(monkeypatch) -> None:
     problems = []
     for operation in load(groups):
         if operation.name in limited:
-            schema = params_schema(operation.params)
+            schema = shown_schema(operation.params)
             fields = open_inputs(operation.name)
             problems += _object(operation.name, schema, fields, schema.get("$defs"), public=True)
 

@@ -7,6 +7,7 @@ services:
       - GITEA__security__INSTALL_LOCK=true
       - GITEA__server__ROOT_URL=http://localhost:3000
       - GITEA__server__HTTP_PORT=3000
+      - GITEA__server__LFS_START_SERVER=true
       - GITEA__actions__ENABLED=true
       - GITEA__actions__DEFAULT_ACTIONS_URL=https://github.com
       - GITEA__api__ENABLE_SWAGGER=true

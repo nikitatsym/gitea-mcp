@@ -725,6 +725,17 @@
     {"name": "variablename", "in": "path", "wire": "variablename"}
    ]
   },
+  "DownloadArtifact": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip",
+   "response": "file",
+   "redirects": true,
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "artifact_id", "in": "path", "wire": "artifact_id"}
+   ]
+  },
   "ForceCancelWorkflowRun": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/actions/runs/{run}/force-cancel",
@@ -1280,6 +1291,32 @@
     {"name": "body", "in": "body", "wire": "body"}
    ]
   },
+  "IssueCreateIssueAttachment": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/issues/{index}/assets",
+   "response": "json",
+   "body": "form",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "name", "in": "query", "wire": "name"},
+    {"name": "attachment", "in": "form", "wire": "attachment"}
+   ]
+  },
+  "IssueCreateIssueCommentAttachment": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/issues/comments/{id}/assets",
+   "response": "json",
+   "body": "form",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "id", "in": "path", "wire": "id"},
+    {"name": "name", "in": "query", "wire": "name"},
+    {"name": "attachment", "in": "form", "wire": "attachment"}
+   ]
+  },
   "IssueCreateLabel": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/labels",
@@ -1448,6 +1485,28 @@
     {"name": "repo", "in": "path", "wire": "repo"},
     {"name": "index", "in": "path", "wire": "index"},
     {"name": "id", "in": "path", "wire": "id"}
+   ]
+  },
+  "IssueDownloadIssueAttachment": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/issues/{index}/assets/{attachment_id}",
+   "response": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "attachment_id", "in": "path", "wire": "attachment_id"}
+   ]
+  },
+  "IssueDownloadIssueCommentAttachment": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/issues/comments/{id}/assets/{attachment_id}",
+   "response": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "id", "in": "path", "wire": "id"},
+    {"name": "attachment_id", "in": "path", "wire": "attachment_id"}
    ]
   },
   "IssueEditComment": {
@@ -2850,6 +2909,16 @@
     {"name": "column_id", "in": "path", "wire": "column_id"}
    ]
   },
+  "OrgUpdateAvatar": {
+   "method": "POST",
+   "path": "/orgs/{org}/avatar",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "org", "in": "path", "wire": "org"},
+    {"name": "image", "in": "body", "wire": "image", "encoding": "base64"}
+   ]
+  },
   "OrganizationBlockUser": {
    "method": "PUT",
    "path": "/orgs/{org}/blocks/{username}",
@@ -3298,6 +3367,19 @@
     {"name": "target_commitish", "in": "body", "wire": "target_commitish"}
    ]
   },
+  "RepoCreateReleaseAttachment": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/releases/{id}/assets",
+   "response": "json",
+   "body": "form",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "id", "in": "path", "wire": "id"},
+    {"name": "name", "in": "query", "wire": "name"},
+    {"name": "attachment", "in": "form", "wire": "attachment"}
+   ]
+  },
   "RepoCreateRunnerRegistrationToken": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/actions/runners/registration-token",
@@ -3631,6 +3713,17 @@
     {"name": "binary_", "in": "query", "wire": "binary"}
    ]
   },
+  "RepoDownloadReleaseAttachment": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/releases/{id}/assets/{attachment_id}",
+   "response": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "id", "in": "path", "wire": "id"},
+    {"name": "attachment_id", "in": "path", "wire": "attachment_id"}
+   ]
+  },
   "RepoEdit": {
    "method": "PATCH",
    "path": "/repos/{owner}/{repo}",
@@ -3927,6 +4020,18 @@
     {"name": "page", "in": "query", "wire": "page"},
     {"name": "limit", "in": "query", "wire": "limit"},
     {"name": "not_", "in": "query", "wire": "not"}
+   ]
+  },
+  "RepoGetArchive": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/archive/{archive}",
+   "response": "file",
+   "redirects": true,
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "archive", "in": "path", "wire": "archive"},
+    {"name": "path", "in": "query", "wire": "path"}
    ]
   },
   "RepoGetAssignees": {
@@ -4251,6 +4356,18 @@
    "method": "GET",
    "path": "/repos/{owner}/{repo}/raw/{filepath}",
    "response": "text",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "filepath", "in": "path", "wire": "filepath"},
+    {"name": "ref", "in": "query", "wire": "ref"}
+   ]
+  },
+  "RepoGetRawFileOrLFS": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/media/{filepath}",
+   "response": "file",
+   "redirects": true,
    "inputs": [
     {"name": "owner", "in": "path", "wire": "owner"},
     {"name": "repo", "in": "path", "wire": "repo"},
@@ -4979,6 +5096,17 @@
     {"name": "owner", "in": "path", "wire": "owner"},
     {"name": "repo", "in": "path", "wire": "repo"},
     {"name": "id", "in": "path", "wire": "id"}
+   ]
+  },
+  "RepoUpdateAvatar": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/avatar",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "image", "in": "body", "wire": "image", "encoding": "base64"}
    ]
   },
   "RepoUpdateBranch": {
@@ -5979,6 +6107,15 @@
    "response": "json",
    "inputs": [
     {"name": "username", "in": "path", "wire": "username"}
+   ]
+  },
+  "UserUpdateAvatar": {
+   "method": "POST",
+   "path": "/user/avatar",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "image", "in": "body", "wire": "image", "encoding": "base64"}
    ]
   },
   "UserUpdateOAuth2Application": {

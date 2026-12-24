@@ -639,6 +639,15 @@
     {"name": "variablename", "type": "string", "required": true, "doc": "name of the variable."}
    ]
   },
+  "DownloadArtifact": {
+   "group": "gitea_read",
+   "doc": "Get the file of an artifact, as a rule a zip.\n\nAn expired artifact still has metadata, but no file.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "artifact_id", "type": "int", "required": true, "doc": "id of the artifact."}
+   ]
+  },
   "ForceCancelWorkflowRun": {
    "group": "gitea_execute",
    "doc": "Force-cancel a workflow run\n\nCancels a workflow run without waiting for its runners to acknowledge the cancellation. The jobs are marked cancelled at once and anything a runner reports for them afterwards is discarded. Only use this endpoint when the workflow run does not respond to `POST /repos/{owner}/{repo}/actions/runs/{run}/cancel`.\n\nAnswers in the compact form.",
@@ -1111,6 +1120,28 @@
     {"name": "body", "type": "string", "required": true, "doc": "Body is the comment text content."}
    ]
   },
+  "IssueCreateIssueAttachment": {
+   "group": "gitea_write",
+   "doc": "Attach a file to an issue or a pull request.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "attachment", "type": "file", "required": true, "doc": "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."},
+    {"name": "name", "type": "string", "empty": "omit it to keep the name of the file", "doc": "name of the attachment. Not empty: omit it to keep the name of the file."}
+   ]
+  },
+  "IssueCreateIssueCommentAttachment": {
+   "group": "gitea_write",
+   "doc": "Attach a file to a comment.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "id", "type": "int", "required": true, "doc": "id of the comment."},
+    {"name": "attachment", "type": "file", "required": true, "doc": "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."},
+    {"name": "name", "type": "string", "empty": "omit it to keep the name of the file", "doc": "name of the attachment. Not empty: omit it to keep the name of the file."}
+   ]
+  },
   "IssueCreateLabel": {
    "group": "gitea_write",
    "doc": "Create a label",
@@ -1260,6 +1291,26 @@
     {"name": "id", "type": "int", "required": true, "doc": "id of time to delete."}
    ]
   },
+  "IssueDownloadIssueAttachment": {
+   "group": "gitea_read",
+   "doc": "Get the file of an issue attachment.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "attachment_id", "type": "int", "required": true, "doc": "The id of the attachment, not its uuid."}
+   ]
+  },
+  "IssueDownloadIssueCommentAttachment": {
+   "group": "gitea_read",
+   "doc": "Get the file of a comment attachment.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "id", "type": "int", "required": true, "doc": "id of the comment."},
+    {"name": "attachment_id", "type": "int", "required": true, "doc": "The id of the attachment, not its uuid."}
+   ]
+  },
   "IssueEditComment": {
    "group": "gitea_write",
    "doc": "Edit a comment",
@@ -1394,7 +1445,7 @@
   },
   "IssueGetIssueAttachment": {
    "group": "gitea_read",
-   "doc": "Get an issue attachment.\n\nIts metadata; browser_download_url has the content.",
+   "doc": "Get the metadata of an issue attachment.\n\nIssueDownloadIssueAttachment gets the file.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -1404,7 +1455,7 @@
   },
   "IssueGetIssueCommentAttachment": {
    "group": "gitea_read",
-   "doc": "Get a comment attachment.\n\nIts metadata; browser_download_url has the content.",
+   "doc": "Get the metadata of a comment attachment.\n\nIssueDownloadIssueCommentAttachment gets the file.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -2488,6 +2539,14 @@
     {"name": "column_id", "type": "int", "required": true, "doc": "id of the column."}
    ]
   },
+  "OrgUpdateAvatar": {
+   "group": "gitea_write",
+   "doc": "Update Avatar",
+   "inputs": [
+    {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
+    {"name": "image", "type": "file", "required": true, "max_bytes": 1048576, "doc": "A PNG, JPEG, GIF or WebP image, by default of at most 4096x4096 pixels. At most 1048576 bytes."}
+   ]
+  },
   "OrganizationBlockUser": {
    "group": "gitea_admin_write",
    "doc": "Block a user.\n\nIt also ends follows, stars, watches and collaborations between the two; unblocking does not restore them.",
@@ -2907,6 +2966,17 @@
     {"name": "target_commitish", "type": "string", "doc": "Branch or commit for a new tag; ignored if the tag exists."}
    ]
   },
+  "RepoCreateReleaseAttachment": {
+   "group": "gitea_write",
+   "doc": "Attach a file to a release.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "id", "type": "int", "required": true, "doc": "id of the release."},
+    {"name": "attachment", "type": "file", "required": true, "doc": "Gitea has limits of its own for releases, which no operation shows; those of GetGeneralAttachmentSettings are for issues."},
+    {"name": "name", "type": "string", "empty": "omit it to keep the name of the file", "doc": "name of the attachment. Not empty: omit it to keep the name of the file."}
+   ]
+  },
   "RepoCreateRunnerRegistrationToken": {
    "group": "gitea_admin_write",
    "doc": "Get a repository's actions runner registration token",
@@ -3206,6 +3276,16 @@
     {"name": "binary_", "type": "bool", "doc": "whether to include binary file changes. if true, the diff is applicable with `git apply`."}
    ]
   },
+  "RepoDownloadReleaseAttachment": {
+   "group": "gitea_read",
+   "doc": "Get the file of a release attachment.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "id", "type": "int", "required": true, "doc": "id of the release."},
+    {"name": "attachment_id", "type": "int", "required": true, "doc": "The id of the attachment, not its uuid."}
+   ]
+  },
   "RepoEdit": {
    "group": "gitea_write",
    "doc": "Edit a repository's properties. Only fields that are set will be changed.",
@@ -3477,6 +3557,16 @@
     {"name": "brief", "type": "bool", "default": true, "doc": "true returns sha, first line of the message, author and date, with stats, files and verification if they are asked for. false returns full commits."}
    ]
   },
+  "RepoGetArchive": {
+   "group": "gitea_read",
+   "doc": "Get an archive of a repository",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "archive", "type": "string", "required": true, "doc": "A branch, a tag or a commit with the format as its extension: main.tar.gz, v1.2.0.zip or main.bundle."},
+    {"name": "path", "type": {"list": "string"}, "doc": "subpath of the repository to download."}
+   ]
+  },
   "RepoGetAssignees": {
    "group": "gitea_read",
    "doc": "Return all users that have write access and can be assigned to issues",
@@ -3584,7 +3674,7 @@
   },
   "RepoGetFileContentsPost": {
    "group": "gitea_read",
-   "doc": "Get the metadata and contents of requested files.\n\nAnswers {items, next}. The items are in the order of files, with null for a file that could not\nbe read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.\nA file too large for the answer has size > 0 and null for encoding and content; get it by its\ndownload_url.",
+   "doc": "Get the metadata and contents of requested files.\n\nAnswers {items, next}. The items are in the order of files, with null for a file that could not\nbe read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.\nA file too large for the answer has size > 0 and null for encoding and content; get it with\nRepoGetRawFileOrLFS.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3765,7 +3855,17 @@
   },
   "RepoGetRawFile": {
    "group": "gitea_read",
-   "doc": "Get a text file from a repository.",
+   "doc": "Get a text file from a repository, as text.\n\nRepoGetRawFileOrLFS gets any file.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "filepath", "type": "string", "required": true, "doc": "Path of the file in the repository."},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoGetRawFileOrLFS": {
+   "group": "gitea_read",
+   "doc": "Get a file from a repository, or the LFS object that it points to.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3784,7 +3884,7 @@
   },
   "RepoGetReleaseAttachment": {
    "group": "gitea_read",
-   "doc": "Get a release attachment.\n\nIts metadata; browser_download_url has the content.",
+   "doc": "Get the metadata of a release attachment.\n\nRepoDownloadReleaseAttachment gets the file.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -4408,6 +4508,15 @@
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
     {"name": "id", "type": "int", "required": true, "doc": "The id of a comment from RepoGetPullReviewComments, not of the review."}
+   ]
+  },
+  "RepoUpdateAvatar": {
+   "group": "gitea_write",
+   "doc": "Update avatar",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "image", "type": "file", "required": true, "max_bytes": 1048576, "doc": "A PNG, JPEG, GIF or WebP image, by default of at most 4096x4096 pixels. At most 1048576 bytes."}
    ]
   },
   "RepoUpdateBranch": {
@@ -5260,6 +5369,13 @@
    "doc": "Unblock a user",
    "inputs": [
     {"name": "username", "type": "string", "required": true, "doc": "username of the user to unblock."}
+   ]
+  },
+  "UserUpdateAvatar": {
+   "group": "gitea_write",
+   "doc": "Update the avatar of the user of the token.",
+   "inputs": [
+    {"name": "image", "type": "file", "required": true, "max_bytes": 1048576, "doc": "A PNG, JPEG, GIF or WebP image, by default of at most 4096x4096 pixels. At most 1048576 bytes."}
    ]
   },
   "UserUpdateOAuth2Application": {

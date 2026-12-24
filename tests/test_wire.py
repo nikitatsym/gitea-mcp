@@ -35,16 +35,7 @@ def test_a_redirect_is_an_error_that_names_the_new_place() -> None:
     assert len(requests) == 1
 
 
-@pytest.mark.parametrize(
-    ("operation", "params"),
-    [
-        ("OrgIsMember", {"org": "o", "username": "u"}),
-        ("GetMediaFile", REPO | {"filepath": "logo.png"}),
-        ("GetRepoArchive", REPO | {"archive": "main.zip"}),
-        ("DownloadActionArtifact", REPO | {"artifact_id": 1}),
-    ],
-)
-def test_a_redirect_that_belongs_to_the_operation_is_followed(operation, params) -> None:
+def test_a_redirect_that_belongs_to_the_operation_is_followed() -> None:
     paths: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -54,7 +45,7 @@ def test_a_redirect_that_belongs_to_the_operation_is_followed(operation, params)
         return httpx2.Response(200, json={})
 
     with agent_session(mock_client(handler)) as agent:
-        agent.text("gitea_read", operation, **params)
+        agent.text("gitea_read", "OrgIsMember", org="o", username="u")
 
     assert paths[1:] == ["/elsewhere"]
 

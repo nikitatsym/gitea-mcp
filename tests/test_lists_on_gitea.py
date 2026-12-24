@@ -6,7 +6,6 @@ cannot make, or makes one call at a time, is put into the database and the git r
 
 from __future__ import annotations
 
-import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack
@@ -14,7 +13,14 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import ADMIN_USER, TEST_GITEA, TESTS_DIR, AgentSimulator, agent_session
+from conftest import (
+    ADMIN_USER,
+    TEST_GITEA,
+    AgentSimulator,
+    agent_session,
+    in_container,
+    sql,
+)
 
 from gitea_mcp import GiteaClient, Settings
 
@@ -27,17 +33,6 @@ TARGET = {"owner": ADMIN_USER, "repo": REPO}
 MANY = 45  # more than the 30 rows that Gitea serves if it is not asked for a number
 
 
-def _in_container(*command: str, stdin: str) -> str:
-    compose = ["docker", "compose", "-f", str(TESTS_DIR / "docker-compose.yml"), "exec", "-T", "-u", "git"]
-    command = (*compose, "gitea", *command)
-    return subprocess.run(command, input=stdin, check=True, stdout=subprocess.PIPE, text=True).stdout
-
-
-def _sql(statements: str) -> list[str]:
-    script = f".timeout 10000\n.bail on\n{statements}"
-    return _in_container("sqlite3", "/data/gitea/gitea.db", stdin=script).splitlines()
-
-
 def _numbers(count: int) -> str:
     return f"WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < {count})"
 
@@ -45,7 +40,7 @@ def _numbers(count: int) -> str:
 def _copy_row(table: str, where: str, count: int, **changes: str) -> None:
     """Insert `count` copies of a row; the changes are SQL, where `n` counts the copies."""
     changed = ", ".join(f"`{name}` = {value}" for name, value in changes.items())
-    _sql(
+    sql(
         f"CREATE TEMP TABLE copy AS {_numbers(count)} SELECT * FROM `{table}`, s WHERE {where};"
         f"UPDATE copy SET id = NULL, {changed};"
         "ALTER TABLE copy DROP COLUMN n;"
@@ -64,7 +59,7 @@ def _commit(git_dir: str, branch: str, commits: list[dict[str, str]], *, onto: b
             stream += f"M 644 inline {path}\ndata {len(content)}\n{content}\n"
         stream += "\n"
     path = f"/data/git/repositories/{ADMIN_USER}/{git_dir}"
-    _in_container("git", "-C", path, "fast-import", "--quiet", stdin=stream)
+    in_container("git", "-C", path, "fast-import", "--quiet", stdin=stream)
 
 
 def _pages(agent: AgentSimulator, operation: str, *, group: str = "gitea_read", **params: Any) -> list[Any]:
@@ -103,7 +98,7 @@ def commits(repo: int) -> list[str]:
     """The 120 commits of log.txt on the branch `history`, the newest first."""
     _commit(f"{REPO}.git", "history", [{"log.txt": str(i)} for i in range(120)])
     path = f"/data/git/repositories/{ADMIN_USER}/{REPO}.git"
-    return _in_container("git", "-C", path, "rev-list", "history", stdin="").splitlines()
+    return in_container("git", "-C", path, "rev-list", "history", stdin="").splitlines()
 
 
 def test_a_list_of_labels(agent: AgentSimulator, repo: int) -> None:
@@ -268,14 +263,14 @@ def test_stars_with_a_counter_that_is_off(agent: AgentSimulator, repo: int, coun
     names = [f"{USER}{n}" for n in range(1, 6)]
     _copy_row("user", f"name = '{USER}'", 5, name="name || n", lower_name="name || n", email="n || email")
     try:
-        _sql(
+        sql(
             f"INSERT INTO star (uid, repo_id) SELECT id, {repo} FROM user WHERE name GLOB '{USER}[0-9]';"
             f"UPDATE repository SET num_stars = {counter} WHERE id = {repo};"
         )
         walked = _walk(agent, "RepoListStargazers", **TARGET, page=1, limit=2, key="login")
         whole = agent.op("gitea_read", "RepoListStargazers", **TARGET)
     finally:
-        _sql(
+        sql(
             f"DELETE FROM star WHERE repo_id = {repo};"
             f"UPDATE repository SET num_stars = 0 WHERE id = {repo};"
             f"DELETE FROM user WHERE name GLOB '{USER}[0-9]';"
@@ -297,7 +292,7 @@ def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSi
     _copy_row("action_run", where, 4, index="`index` + n")
     _copy_row("action_run", where, 1, index="0", repo_id="987654321")
     _copy_row("action_run", where, 1, index="`index` + 9")
-    ids = _sql("SELECT id FROM action_run WHERE repo_id IN (SELECT id FROM repository) ORDER BY id DESC;")
+    ids = sql("SELECT id FROM action_run WHERE repo_id IN (SELECT id FROM repository) ORDER BY id DESC;")
     try:
         # The hidden run is the second one, so the first page seems to hold all the others.
         found = _walk(
@@ -305,7 +300,7 @@ def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSi
         )
         own = _walk(agent, "GetWorkflowRuns", **TARGET, limit=2, key="id")
     finally:
-        _sql("DELETE FROM action_run WHERE repo_id = 987654321;")
+        sql("DELETE FROM action_run WHERE repo_id = 987654321;")
 
     assert [str(id_) for id_ in found] == ids
     assert len(own) == 6
@@ -314,7 +309,7 @@ def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSi
 
 def test_artifacts_beyond_the_first_30(agent: AgentSimulator, repo: int) -> None:
     run = agent.op("gitea_read", "GetWorkflowRuns", **TARGET)["items"][0]["id"]
-    _sql(
+    sql(
         "INSERT INTO action_artifact (run_id, repo_id, content_encoding, artifact_path, artifact_name, status)"
         f" {_numbers(MANY)} SELECT {run}, {repo}, 'application/zip', 'a' || n, 'a' || n, 2 FROM s;"
     )
@@ -346,9 +341,9 @@ def test_runners_beyond_the_first_30(
     owner = {"GetOrgRunners": "lists-org", "GetUserRunners": ADMIN_USER}.get(operation)
     if operation == "GetOrgRunners":
         agent.op("gitea_write", "OrgCreate", username="lists-org", visibility="private")
-    owner_id = _sql(f"SELECT id FROM user WHERE name = '{owner}';")[0] if owner else 0
+    owner_id = sql(f"SELECT id FROM user WHERE name = '{owner}';")[0] if owner else 0
     repo_id = repo if operation == "GetRepoRunners" else 0
-    _sql(
+    sql(
         "INSERT INTO action_runner (uuid, token_hash, name, owner_id, repo_id, agent_labels)"
         f" {_numbers(MANY)} SELECT 'lists' || n, 'lists' || n, 'r' || n, {owner_id}, {repo_id}, '[]' FROM s;"
     )
@@ -356,7 +351,7 @@ def test_runners_beyond_the_first_30(
         whole = agent.op(group, operation, **where)
         walked = _walk(agent, operation, group=group, **where, page=1, limit=20, key="name")
     finally:
-        _sql("DELETE FROM action_runner WHERE uuid LIKE 'lists%';")
+        sql("DELETE FROM action_runner WHERE uuid LIKE 'lists%';")
         if operation == "GetOrgRunners":
             agent.op("gitea_delete", "OrgDelete", org="lists-org")
 
@@ -367,7 +362,7 @@ def test_runners_beyond_the_first_30(
 
 
 def test_tokens_beyond_the_first_30(agent: AgentSimulator, repo: int) -> None:
-    _sql(
+    sql(
         "INSERT INTO access_token (uid, name, token_hash, scope)"
         f" {_numbers(MANY)} SELECT (SELECT id FROM user WHERE name = '{USER}'), 't' || n, 'lists' || n, 'all' FROM s;"
     )

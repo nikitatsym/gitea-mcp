@@ -9,7 +9,8 @@
 #   amend     amendments for this operation only, in the terms of amendments.toml
 #   fixed     inputs the server always sends, as JSON
 #   extra     inputs the server handles itself, for a hook in hooks.py
-#   response  "text" for a file that the spec declares as bytes
+#   response  "text" for a file that the spec declares as bytes; "file" to stream the answer to a file
+#             for the caller, whatever the spec declares
 #   page_size return one page of this size by default, for a list too long to return whole
 #   whole     true to read all pages of an answer whose other fields hold for its list only;
 #             `page` and `limit` are then closed
@@ -204,6 +205,12 @@ group = "gitea_delete"
 [DeleteUserVariable]
 group = "gitea_delete"
 
+[DownloadArtifact]
+group = "gitea_read"
+doc = "Get the file of an artifact, as a rule a zip.\n\nAn expired artifact still has metadata, but no file."
+response = "file"
+redirects = true
+
 [ForceCancelWorkflowRun]
 group = "gitea_execute"
 doc = "Force-cancel a workflow run\n\nCancels a workflow run without waiting for its runners to acknowledge the cancellation. The jobs are marked cancelled at once and anything a runner reports for them afterwards is discarded. Only use this endpoint when the workflow run does not respond to `POST /repos/{owner}/{repo}/actions/runs/{run}/cancel`.\n\nAnswers in the compact form."
@@ -385,6 +392,14 @@ group = "gitea_delete"
 [IssueCreateComment]
 group = "gitea_write"
 
+[IssueCreateIssueAttachment]
+group = "gitea_write"
+doc = "Attach a file to an issue or a pull request."
+
+[IssueCreateIssueCommentAttachment]
+group = "gitea_write"
+doc = "Attach a file to a comment."
+
 [IssueCreateLabel]
 group = "gitea_write"
 
@@ -435,6 +450,16 @@ group = "gitea_delete"
 [IssueDeleteTime]
 group = "gitea_delete"
 
+[IssueDownloadIssueAttachment]
+group = "gitea_read"
+endpoint = "issueGetIssueAttachment"
+doc = "Get the file of an issue attachment."
+
+[IssueDownloadIssueCommentAttachment]
+group = "gitea_read"
+endpoint = "issueGetIssueCommentAttachment"
+doc = "Get the file of a comment attachment."
+
 [IssueEditComment]
 group = "gitea_write"
 
@@ -483,11 +508,11 @@ group = "gitea_read"
 
 [IssueGetIssueAttachment]
 group = "gitea_read"
-doc = "Get an issue attachment.\n\nIts metadata; browser_download_url has the content."
+doc = "Get the metadata of an issue attachment.\n\nIssueDownloadIssueAttachment gets the file."
 
 [IssueGetIssueCommentAttachment]
 group = "gitea_read"
-doc = "Get a comment attachment.\n\nIts metadata; browser_download_url has the content."
+doc = "Get the metadata of a comment attachment.\n\nIssueDownloadIssueCommentAttachment gets the file."
 
 [IssueGetIssueReactions]
 group = "gitea_read"
@@ -844,6 +869,9 @@ group = "gitea_admin_write"
 [OrgSetDefaultProjectColumn]
 group = "gitea_write"
 
+[OrgUpdateAvatar]
+group = "gitea_write"
+
 [OrganizationBlockUser]
 group = "gitea_admin_write"
 doc = "Block a user.\n\nIt also ends follows, stars, watches and collaborations between the two; unblocking does not restore them."
@@ -960,6 +988,10 @@ group = "gitea_write"
 [RepoCreateRelease]
 group = "gitea_write"
 
+[RepoCreateReleaseAttachment]
+group = "gitea_write"
+doc = "Attach a file to a release."
+
 [RepoCreateRunnerRegistrationToken]
 group = "gitea_admin_write"
 
@@ -1053,6 +1085,11 @@ group = "gitea_read"
 [RepoDownloadPullDiffOrPatch]
 group = "gitea_read"
 
+[RepoDownloadReleaseAttachment]
+group = "gitea_read"
+endpoint = "repoGetReleaseAttachment"
+doc = "Get the file of a release attachment."
+
 [RepoEdit]
 group = "gitea_write"
 
@@ -1128,6 +1165,11 @@ doc = "Get a list of all commits from a repository.\n\nWith path, Gitea ignores 
 page_size = 20
 extra.brief = { type = "bool", default = true, doc = "true returns sha, first line of the message, author and date, with stats, files and verification if they are asked for. false returns full commits." }
 
+[RepoGetArchive]
+group = "gitea_read"
+response = "file"
+redirects = true
+
 [RepoGetAssignees]
 group = "gitea_read"
 
@@ -1176,8 +1218,8 @@ doc = """Get the metadata and contents of requested files.
 
 Answers {items, next}. The items are in the order of files, with null for a file that could not
 be read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.
-A file too large for the answer has size > 0 and null for encoding and content; get it by its
-download_url."""
+A file too large for the answer has size > 0 and null for encoding and content; get it with
+RepoGetRawFileOrLFS."""
 
 [RepoGetGitHook]
 group = "gitea_read"
@@ -1237,15 +1279,21 @@ group = "gitea_read"
 
 [RepoGetRawFile]
 group = "gitea_read"
-doc = "Get a text file from a repository."
+doc = "Get a text file from a repository, as text.\n\nRepoGetRawFileOrLFS gets any file."
 response = "text"
+
+[RepoGetRawFileOrLFS]
+group = "gitea_read"
+doc = "Get a file from a repository, or the LFS object that it points to."
+response = "file"
+redirects = true
 
 [RepoGetRelease]
 group = "gitea_read"
 
 [RepoGetReleaseAttachment]
 group = "gitea_read"
-doc = "Get a release attachment.\n\nIts metadata; browser_download_url has the content."
+doc = "Get the metadata of a release attachment.\n\nRepoDownloadReleaseAttachment gets the file."
 
 [RepoGetReleaseByTag]
 group = "gitea_read"
@@ -1432,6 +1480,9 @@ group = "gitea_admin_write"
 group = "gitea_write"
 
 [RepoUnresolvePullReviewComment]
+group = "gitea_write"
+
+[RepoUpdateAvatar]
 group = "gitea_write"
 
 [RepoUpdateBranch]
@@ -1754,6 +1805,10 @@ doc = "List a user's tracked times in a repo.\n\nGitea deprecates it: use RepoTr
 
 [UserUnblockUser]
 group = "gitea_admin_write"
+
+[UserUpdateAvatar]
+group = "gitea_write"
+doc = "Update the avatar of the user of the token."
 
 [UserUpdateOAuth2Application]
 group = "gitea_admin_write"

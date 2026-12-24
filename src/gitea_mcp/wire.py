@@ -2,15 +2,24 @@
 
 import base64
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
+from email.message import Message
+from email.utils import collapse_rfc2231_value
 from typing import Any, Literal
 from urllib.parse import quote
 
-from mcp_plinth import ToolError
+import httpx2
+from mcp_plinth import APIError, InputFile, ToolError
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
 from .client import End, GiteaClient
+from .core import server
+
+# Gitea answers only when it has stored the whole file or packed the whole archive. A gateway drops a
+# call after 10 minutes.
+_FILE_TIMEOUT = httpx2.Timeout(30.0, read=540.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,7 +35,7 @@ class Field:
 class Input:
     """Where an input goes; one without a name always sends `fixed`."""
 
-    place: Literal["path", "query", "body"]
+    place: Literal["path", "query", "body", "form"]
     wire: str
     name: str | None = None
     fixed: Any = None
@@ -39,8 +48,8 @@ class Binding:
     path: str
     inputs: tuple[Input, ...]
     models: Mapping[str, tuple[Field, ...]]
-    body: Literal["json", "text"] | None
-    response: Literal["json", "list", "text", "either"]
+    body: Literal["json", "text", "form"] | None
+    response: Literal["json", "list", "text", "either", "file"]
     """`list` is JSON too, but Gitea may answer null for an empty one."""
     pages: Literal["all", "one"] | None
     """How a list in pages is served without `page`: the whole of it, or its first page."""
@@ -73,7 +82,7 @@ def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Answe
             if target.place == "path":
                 path = path.replace(f"/{{{target.wire}}}", "")
             continue
-        if target.place == "body":
+        if target.place in ("body", "form"):
             body[target.wire] = value
         elif target.place == "query":
             query += [(target.wire, text) for text in _query_texts(target.wire, value)]
@@ -95,18 +104,18 @@ def _send(
     query: list[tuple[str, str]],
     body: dict[str, Any],
 ) -> Any:
+    request: dict[str, Any] = {"params": query, "follow_redirects": binding.redirects}
     if binding.body == "text":
         (text,) = body.values()
-        headers = {"Content-Type": "text/plain"}
-        response = client.request(
-            binding.method, path, params=query, content=text.encode(), headers=headers
-        )
-    else:
-        json = body if binding.body else None
-        response = client.request(
-            binding.method, path, params=query, json=json, follow_redirects=binding.redirects
-        )
+        request |= {"content": text.encode(), "headers": {"Content-Type": "text/plain"}}
+    elif binding.body == "form":
+        request |= {"files": body, "timeout": _FILE_TIMEOUT}
+    elif binding.body == "json":
+        request["json"] = body
     kind = binding.response
+    if kind == "file":
+        return save_file(client, binding.method, path, **request)
+    response = client.request(binding.method, path, **request)
     if kind == "either":
         content_type = response.headers.get("content-type", "")
         kind = "json" if content_type.startswith("application/json") else "text"
@@ -116,6 +125,27 @@ def _send(
         return None
     data = response.json()
     return [] if data is None and kind == "list" else data
+
+
+def save_file(client: GiteaClient, method: str, path: str, **request: Any) -> dict[str, Any]:
+    """Give the caller the file that Gitea answers with, without holding it in memory."""
+    request |= {"stream": True, "timeout": _FILE_TIMEOUT}
+    with closing(client.request(method, path, **request)) as response:
+        return server.save_file(_file_name(method, path, response), response.iter_bytes())
+
+
+def _file_name(method: str, path: str, response: httpx2.Response) -> str:
+    header = Message()
+    header["Content-Disposition"] = response.headers.get("content-disposition", "")
+    names = [value for key, value in header.get_params([], "Content-Disposition") if key == "filename"]
+    if not names:
+        # Gitea and its storage name every file. What has no name is a page, such as that of a sign-in.
+        kind = response.headers.get("content-type")
+        raise APIError(
+            response.status_code, method, path, f"{response.url.host} has answered with {kind}, not with a file"
+        )
+    # A name beyond ASCII comes twice, whole in the last place.
+    return collapse_rfc2231_value(names[-1])
 
 
 def _text(path: str, content: bytes) -> str:
@@ -128,7 +158,9 @@ def _text(path: str, content: bytes) -> str:
 def _plain(
     value: Any, encoding: str | None, models: Mapping[str, tuple[Field, ...]]
 ) -> Any:
-    """`value` as JSON data, without the fields that the caller omitted."""
+    """`value` as JSON data, without the fields that the caller omitted; a file for a form stays open."""
+    if isinstance(value, InputFile):
+        return base64.b64encode(value.file.read()).decode() if encoding else (value.name, value.file)
     if isinstance(value, BaseModel):
         return {
             field.wire: _plain(getattr(value, field.name), field.encoding, models)

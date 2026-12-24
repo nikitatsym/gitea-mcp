@@ -12,6 +12,7 @@ checks the operations against every endpoint of that release's Swagger spec.
 - Branches, tags, commits, and status checks
 - Actions / CI workflows and artifacts; job logs come back as text, one job or a whole run at a time
 - Projects (boards): columns and issue placement for repository, organization and user projects
+- [Files](#files) go in and out as files, not as text: attachments, avatars, repository files and LFS objects, archives, artifacts
 - **Waiting for CI** - `WorkflowRunsWait` holds one call until the runs of a commit, or one run, end (up to 9 minutes, then call it again), and returns the jobs and the log tails of the failed ones; for a commit that starts no run within a minute it says so
 - Organizations, teams, and user management
 - Webhooks, deploy keys, notifications, wiki, packages
@@ -44,7 +45,7 @@ Or use the interactive **[Setup Page](https://nikitatsym.github.io/gitea-mcp/)**
 
 ### HTTP
 
-`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. No authentication: put a gateway in front.
+`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. No authentication: put a gateway in front. The operations with [files](#files) do not work in this mode.
 
 The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances. Importing it does not turn on [crash reports](#errors): the host calls `mcp_plinth.report_crashes()` itself, once in each process.
 
@@ -154,10 +155,41 @@ gitea_read(operation="IssueListLabels", params={"owner": "alice", "repo": "x", "
 
 A redirect is an error that names the new place, for example after a repository was renamed: Gitea
 does not carry out a request that it redirects. Only the operations whose endpoint redirects by design
-follow it: downloads and `OrgIsMember`.
+follow it: those that return a [file](#files), and `OrgIsMember`.
 
 An operation is named after Gitea's `operationId`, and its inputs after Gitea's own names, except where
 such a name misleads: `UserListOAuth2Applications`, and `content` of a wiki page, which is plain text.
+
+### Files
+
+The content of these files does not pass through the context of the agent:
+
+| File | Send | Get |
+|---|---|---|
+| Attachment of an issue | `IssueCreateIssueAttachment` | `IssueDownloadIssueAttachment` |
+| Attachment of a comment | `IssueCreateIssueCommentAttachment` | `IssueDownloadIssueCommentAttachment` |
+| Attachment of a release | `RepoCreateReleaseAttachment` | `RepoDownloadReleaseAttachment` |
+| Avatar, at most 1 MiB | `UserUpdateAvatar`, `OrgUpdateAvatar`, `RepoUpdateAvatar` | |
+| File in git or LFS | | `RepoGetRawFileOrLFS` |
+| Archive of a repository | | `RepoGetArchive` |
+| Artifact of a workflow run | | `DownloadArtifact` |
+
+Over stdio a file is a `file://` URI on the machine of the server:
+
+```
+gitea_write(operation="IssueCreateIssueAttachment", params={"owner": "alice", "repo": "x", "index": 7, "attachment": {"file": "file:///home/alice/trace.log"}})
+gitea_read(operation="RepoGetRawFileOrLFS", params={"owner": "alice", "repo": "x", "filepath": "logo.png"})
+# {"file": "file:///var/tmp/mcp-k3v9/logo.png", "name": "logo.png", "bytes": 5120, "sha256": "..."}
+```
+
+A host behind a gateway passes files by links, if it [says where they are](https://github.com/nikitatsym/mcp-plinth#hosting-files).
+`help` with a `search` and `schema` tell what to pass in either case.
+
+- Files are streamed, so their size does not matter for the memory of the server. An avatar is the
+  exception: Gitea takes it only as base64 inside JSON.
+- The token goes only to `GITEA_URL`. A storage that Gitea redirects to gets the request without it,
+  and an attachment is fetched from `GITEA_URL` even if its `browser_download_url` names another host.
+- If Gitea or its storage refuses, answers with a page or breaks off, the call fails and leaves no file.
 
 ### Errors
 
@@ -202,8 +234,7 @@ A form of the spec that the generator does not know stops it with the name of th
 the spec with code of their own, `tests/spec.py`, and stop in the same way.
 
 Code of single operations is in `hooks.py`, the checks that ask Gitea first in `lookups.py`. An endpoint without an entry in
-`operations.toml` is served by a function in `tools.py`: the ones that move file
-contents, and the ones with logic of their own.
+`operations.toml` has logic of its own and is served by a function in `tools.py`.
 
 To move to another Gitea release, change the image in `tests/docker-compose.yml`
 and run `./dev.py spec`: it copies the spec from the image and generates again.

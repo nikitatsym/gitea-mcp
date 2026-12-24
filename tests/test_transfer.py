@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import email
 import json
+import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta, timezone
 from itertools import count
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -28,6 +31,7 @@ from spec import (
     endpoint_of,
     fields_of,
     has_body,
+    has_form,
     has_text_body,
     inputs_of,
     list_answer,
@@ -47,10 +51,17 @@ calls 1, 3, 5... repeat that for the others while the inputs that the rules look
 """
 
 TEXT = "a/b ?&=#%"
+FILES = tempfile.TemporaryDirectory(prefix="gitea-mcp-tests-")
 
-# What the server reads before the request, to refuse what Gitea would skip: the ends of the paths
-# under the repository.
+ATTACHED = "/attachments/a-uuid"
+"""Where the file of an attachment is, outside the API."""
+
+# What the server reads besides the request: before it, to refuse what Gitea would skip, the ends of
+# the paths under the repository; after it, the file of an attachment.
 LOOKUPS = {
+    "IssueDownloadIssueAttachment": {ATTACHED},
+    "IssueDownloadIssueCommentAttachment": {ATTACHED},
+    "RepoDownloadReleaseAttachment": {ATTACHED},
     "IssueAddLabel": {"/labels"},
     "IssueListIssues": {"/labels", "/milestones"},
     "IssueReplaceLabels": {"/labels"},
@@ -148,6 +159,8 @@ class _Values:
         if "anyOf" in target:
             return self._value(target["anyOf"][0], encoding, falsy)
         number = next(self._numbers)
+        if target["type"] == "file":
+            return _file(number, b"" if falsy else f"\r\n--\0\xff{number}".encode("latin-1"), encoding)
         if target["type"] == "array":
             items = [] if falsy else [self._value(target["items"], encoding, falsy) for _ in range(2)]
             return [given for given, _ in items], [sent for _, sent in items]
@@ -169,6 +182,12 @@ class _Values:
             assert target["type"] == "string"
             value = "" if falsy else f"{TEXT}{number}"
         return value, base64.b64encode(value.encode()).decode() if encoding else value
+
+
+def _file(number: int, content: bytes, encoding: str | None) -> tuple[dict[str, str], Any]:
+    path = Path(FILES.name) / f'"{number}" \u00e9.txt'
+    path.write_bytes(content)
+    return {"file": path.as_uri()}, base64.b64encode(content).decode() if encoding else content
 
 
 def _text(value: Any) -> str:
@@ -209,6 +228,8 @@ def _case(operation: str, mode: Mode) -> Case:
             case.body[wire] = json.loads(value)
     defaults = {name: [str(value)] for name, value in page_defaults(operation).items()}
     case.query = defaults | case.query
+    if has_form(endpoint) and "name" not in case.query:
+        case.query["name"] = [Path.from_uri(case.params["attachment"]["file"]).name]
     if operation == "RepoGetAllCommits" and case.query.get("path", [""]) != [""]:
         case.query["limit"] = ["50"]  # the size of a page that Gitea serves then
     if mode == "full":
@@ -277,14 +298,21 @@ def _call(
     requests: list[httpx2.Request] = []
     lookups: set[str] = set()
     # The spec declares one entry, but Gitea answers for a directory with a list.
-    answer = [] if operation == "RepoGetDirContents" else list_answer(operation, [], truncated=False)
+    link = f"https://root-url.example.com{ATTACHED}"
+    answer = list_answer(operation, [], truncated=False, browser_download_url=link)
+    answer = [] if operation == "RepoGetDirContents" else answer
+    as_file = {"Content-Disposition": "attachment; filename=a"}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         asked = request.url.raw_path.decode().partition("?")[0]
+        assert request.url.host == "gitea.example.com"
         if (request.method, asked) == (method, path):
             requests.append(request)
-            return httpx2.Response(200, json=answer)
+            return httpx2.Response(200, json=answer, headers=as_file)
         assert request.method == "GET", f"{request.method} {asked} instead of {method} {path}"
+        if asked == ATTACHED:
+            lookups.add(asked)
+            return httpx2.Response(200, content=b"x", headers=as_file)
         repo = "/".join(path.split("/")[:6])
         assert asked.startswith(repo), f"GET {asked} instead of {method} {path}"
         lookups.add(asked.removeprefix(repo))
@@ -297,6 +325,14 @@ def _call(
     looks_ahead = TABLE[operation].get("end") == "unknown" and "page" not in params
     assert len(requests) == (3 if looks_ahead else 1)
     return requests[0], lookups
+
+
+def _form(request: httpx2.Request) -> dict[str, bytes]:
+    """The files of a form by the names of their fields."""
+    head = f"Content-Type: {request.headers['content-type']}\r\n\r\n".encode()
+    parts = email.message_from_bytes(head + request.content).get_payload()
+    fields = [(part.get_param("name", header="content-disposition"), part) for part in parts]
+    return {name: part.get_payload(decode=True) for name, part in fields}
 
 
 @pytest.mark.parametrize(
@@ -314,6 +350,8 @@ def test_values_reach_their_places(operation: str, mode: Mode) -> None:
     if has_text_body(endpoint):
         assert request.headers["content-type"] == "text/plain"
         assert request.content.decode() == case.body["body"]
+    elif has_form(endpoint):
+        assert _form(request) == case.body
     else:
         sent = json.loads(request.content) if request.content else None
         assert sent == (case.body if has_body(endpoint) else None)
