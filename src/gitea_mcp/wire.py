@@ -1,6 +1,7 @@
 """Turn the validated inputs of any generated operation into its request, by the binding alone."""
 
 import base64
+import json
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -40,6 +41,8 @@ class Input:
     name: str | None = None
     fixed: Any = None
     encoding: Literal["base64"] | None = None
+    key: str | None = None
+    """The field of the JSON object that the query input `wire` carries as text."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,8 +52,8 @@ class Binding:
     inputs: tuple[Input, ...]
     models: Mapping[str, tuple[Field, ...]]
     body: Literal["json", "text", "form"] | None
-    response: Literal["json", "list", "text", "either", "file"]
-    """`list` is JSON too, but Gitea may answer null for an empty one."""
+    response: Literal["json", "list", "text", "either", "file", "bytes"]
+    """`list` is JSON too, but Gitea may answer null for an empty one. `bytes` are for a hook."""
     pages: Literal["all", "one"] | None
     """How a list in pages is served without `page`: the whole of it, or its first page."""
     items: str | None
@@ -59,6 +62,10 @@ class Binding:
     """Whether the other fields of the answer are for the caller too."""
     end: End
     redirects: bool
+    max_bytes: int | None
+    """The size over which an answer in bytes is refused."""
+    too_large: str
+    """What to do then."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,12 +75,20 @@ class Answer:
     """For one page of a list, whether it is the last one."""
 
 
-def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Answer:
-    """Send the request; an input that is not in `values` is not sent."""
+def call(
+    client: GiteaClient, binding: Binding, values: dict[str, Any], login: tuple[str, str] | None = None
+) -> Answer:
+    """Send the request; an input that is not in `values` is not sent.
+
+    `login` is a user and a password to send instead of the token.
+    """
     path = binding.path
     query: list[tuple[str, str]] = []
+    texts: dict[str, dict[str, Any]] = {}
     body: dict[str, Any] = {}
     for target in binding.inputs:
+        if target.key:
+            texts.setdefault(target.wire, {})
         if target.name is None:
             value = target.fixed
         elif target.name in values:
@@ -84,17 +99,21 @@ def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Answe
             continue
         if target.place in ("body", "form"):
             body[target.wire] = value
+        elif target.key:
+            texts[target.wire][target.key] = value
         elif target.place == "query":
             query += [(target.wire, text) for text in _query_texts(target.wire, value)]
         else:
             path = path.replace(f"{{{target.wire}}}", segment(target.wire, value))
+    query += [(wire, json.dumps(fields)) for wire, fields in texts.items()]
+    auth: dict[str, Any] = {"auth": login} if login else {}
     if binding.pages:
         whole = binding.pages == "all" and "page" not in values
         read = client.read_all if whole else client.read_page
-        page = read(path, query, binding.items, binding.end)
+        page = read(path, query, binding.items, binding.end, **auth)
         data = page.answer | {binding.items: page.items} if binding.fields else page.items
         return Answer(data, None if whole else page.last)
-    return Answer(_send(client, binding, path, query, body))
+    return Answer(_send(client, binding, path, query, body, auth))
 
 
 def _send(
@@ -103,8 +122,9 @@ def _send(
     path: str,
     query: list[tuple[str, str]],
     body: dict[str, Any],
+    auth: dict[str, Any],
 ) -> Any:
-    request: dict[str, Any] = {"params": query, "follow_redirects": binding.redirects}
+    request: dict[str, Any] = {"params": query, "follow_redirects": binding.redirects} | auth
     if binding.body == "text":
         (text,) = body.values()
         request |= {"content": text.encode(), "headers": {"Content-Type": "text/plain"}}
@@ -115,6 +135,8 @@ def _send(
     kind = binding.response
     if kind == "file":
         return save_file(client, binding.method, path, **request)
+    if kind == "bytes":
+        return _read(client, binding, path, **request)
     response = client.request(binding.method, path, **request)
     if kind == "either":
         content_type = response.headers.get("content-type", "")
@@ -125,6 +147,17 @@ def _send(
         return None
     data = response.json()
     return [] if data is None and kind == "list" else data
+
+
+def _read(client: GiteaClient, binding: Binding, path: str, **request: Any) -> bytes:
+    """The answer as it is; what is over the limit is not read."""
+    content = bytearray()
+    with closing(client.request(binding.method, path, stream=True, **request)) as response:
+        for chunk in response.iter_bytes():
+            content += chunk
+            if binding.max_bytes is not None and len(content) > binding.max_bytes:
+                raise ToolError(f"{path}: the answer has more than {binding.max_bytes} bytes; {binding.too_large}")
+    return bytes(content)
 
 
 def save_file(client: GiteaClient, method: str, path: str, **request: Any) -> dict[str, Any]:

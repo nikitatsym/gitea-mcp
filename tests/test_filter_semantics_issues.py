@@ -1,6 +1,6 @@
 """Semantic tests for the issue and issue-comment list filters.
 
-tests/test_swagger_conformance.py guards the filter NAMES: Gitea silently
+The check of requests in conftest.py guards the filter NAMES: Gitea silently
 ignores query params it does not know, so a misspelled one still answers 200
 with the filter never applied. This module guards the other half - that each
 filter actually changes the result the way its documentation claims.
@@ -184,7 +184,7 @@ def world(agent: AgentSimulator) -> Iterator[World]:
     )
 
     open_issue = agent.op(
-        "gitea_write", "CreateIssue",
+        "gitea_write", "IssueCreateIssue",
         owner=ADMIN_USER,
         repo=REPO,
         title=OPEN_TITLE,
@@ -198,14 +198,14 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         labels=[label["id"]],
     )
     closed_issue = agent.op(
-        "gitea_write", "CreateIssue",
+        "gitea_write", "IssueCreateIssue",
         owner=ADMIN_USER,
         repo=REPO,
         title=CLOSED_TITLE,
         body="<brief>Closed issue with no label</brief>\nThe control object.",
     )
     agent.op(
-        "gitea_write", "EditIssue",
+        "gitea_write", "IssueEditIssue",
         owner=ADMIN_USER,
         repo=REPO,
         index=closed_issue["number"],
@@ -276,7 +276,7 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         default_branch="main",
     )
     agent.op(
-        "gitea_write", "CreateIssue",
+        "gitea_write", "IssueCreateIssue",
         owner=ORG,
         repo=ORG_REPO,
         title=ORG_TITLE,

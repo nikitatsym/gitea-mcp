@@ -14,6 +14,8 @@
 #   keys      the same for the keys of a map
 #   every_key refuse a map without some of `keys`, with this advice
 #   empty     refuse "", 0, [] and {}, with this advice
+#   default   what the server sends for an omitted input, where the handler would take another value
+#   filled    the same where the value has to be found out: its name for callers; hooks.py finds it
 #   needed_if { other = [values] }: refuse a call without the input if `other` has one of the values;
 #             "given" instead of the list stands for any value
 #   only_if   { other = [values] }: refuse the input unless `other` has one of the values
@@ -22,6 +24,7 @@
 #             `required = true` an omission too
 #   schema    the body of an operation whose handler reads one that the spec does not declare
 #   query     the JSON type of a query input that the handler reads and the spec does not declare
+#   json      the definition of the JSON object that a query input carries as text; callers get its fields
 #   doc       the description; the generator adds what `keys`, `empty` and the rules say, the server
 #             what `unless_public` does
 #   reason    what the handler does; needed for everything but `doc`
@@ -73,6 +76,14 @@ only_if = { operation = ["update", "upload", "rename", "delete"] }
 reason = "Omitted, the handler changes or deletes whatever the file holds by now; a create ignores it (services/repository/files/update.go)."
 doc = "The blob SHA of the existing file, at from_path if that is given. Without it upload replaces the file unchecked."
 
+[CreateAccessTokenOption.name]
+doc = "Name of the token, unique among those of the user."
+
+[CreateAccessTokenOption.scopes]
+required = true
+reason = "The handler refuses a token without a scope (routers/api/v1/user/app.go)."
+doc = "What the token may do: all, or read: and write: with activitypub, admin, issue, misc, notification, organization, package, repository or user, such as write:repository."
+
 [CreateActionWorkflowDispatch.inputs]
 doc = "Values of the inputs that the workflow declares under workflow_dispatch; other names are ignored."
 
@@ -102,10 +113,76 @@ doc = "A branch name or a glob such as release/*."
 [CreateBranchRepoOption.old_ref_name]
 doc = "Branch, tag or commit to start from. Omit it for the default branch."
 
+[CreateDeployKeyTokenOption.read_only]
+default = true
+reason = "Omitted, the handler makes a token that can push (routers/api/v1/repo/key.go)."
+doc = "true lets the token only clone and fetch, false also push."
+
+[CreateDeployKeyTokenOption.title]
+doc = "Name of the token, at most 50 characters, unique among the deploy keys and tokens of the repository."
+
 [CreateFileOptions.content]
 encoding = "base64"
 reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
 doc = "The content as plain text."
+
+[CreateHookOption.active]
+default = true
+reason = "Omitted, the handler makes a webhook that is switched off (routers/api/v1/utils/hook.go)."
+doc = "false makes a webhook that sends nothing until it is switched on."
+
+[CreateHookOption.authorization_header]
+doc = "The value of the Authorization header to send, such as Bearer abc123."
+
+[CreateHookOption.branch_filter]
+doc = "Glob of the branches whose events are sent, such as main or release/*. Omit it for all branches."
+
+[CreateHookOption.config]
+doc = "url and content_type (json or form) are needed. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."
+
+[CreateHookOption.events]
+required = true
+enum = [
+  "create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status",
+  "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label",
+  "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign",
+  "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review",
+  "pull_request_review_request", "pull_request_sync",
+]
+empty = "name an event to send"
+reason = "Omitted or empty, the handler takes push only, and it skips names that it does not know (routers/api/v1/utils/hook.go)."
+doc = "The events to send. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request."
+
+[CreateHookOption.type]
+doc = "Whose format to send. Not packagist: Gitea takes its settings in the web UI only, so a webhook made here never sends anything."
+
+[CreateIssueOption.assignees]
+doc = "Usernames, not IDs or display names."
+
+[CreateIssueOption.body]
+doc = "The text as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+
+[CreateIssueOption.closed]
+doc = "Whether to close the issue at once."
+
+[CreateIssueOption.due_date]
+doc = "Only the date counts, the time of day is ignored."
+
+[CreateIssueOption.labels]
+items = ["integer", "string"]
+reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo/issue.go); hooks.py turns names into IDs."
+doc = "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."
+
+[CreateIssueOption.milestone]
+empty = "omit it for no milestone"
+reason = "The handler drops one that it does not know (models/issues/issue_update.go), so hooks.py looks it up first, and there is none with the ID 0."
+doc = "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call."
+
+[CreateIssueOption.projects]
+doc = "IDs of projects from RepoListProjects, OrgListProjects or UserListProjects."
+
+[CreateIssueOption.ref]
+doc = "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main."
 
 [CreateLabelOption.color]
 doc = "Hex color of 6 or 3 digits, with or without #."
@@ -276,6 +353,40 @@ empty = "to pause the hook pass active = false"
 reason = "Omitted or empty, the handler resets the hook to push only, and it skips names that it does not know (routers/api/v1/utils/hook.go)."
 doc = "The events of the hook; they replace the old ones. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request."
 
+[EditIssueOption.assignees]
+doc = "Usernames of all assignees that the issue shall have; [] removes them."
+
+[EditIssueOption.body]
+doc = "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+
+[EditIssueOption.content_version]
+doc = "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and changes nothing."
+
+[EditIssueOption.due_date]
+not_with = ["unset_due_date"]
+reason = "The handler ignores it beside unset_due_date (routers/api/v1/repo/issue.go)."
+doc = "Only the date counts, the time of day is ignored."
+
+[EditIssueOption.milestone]
+doc = "The ID of a milestone from IssueGetMilestonesList, not its title; 0 takes the issue off its milestone. An unknown one refuses the call."
+
+[EditIssueOption.projects]
+doc = "IDs of all projects that the issue shall be in, from RepoListProjects, OrgListProjects or UserListProjects; [] removes it from all."
+
+[EditIssueOption.ref]
+doc = "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main; \"\" for none."
+
+[EditIssueOption.state]
+enum = ["open", "closed"]
+reason = "The handler refuses an unknown one only after it has changed the other fields (routers/api/v1/repo/issue.go)."
+
+[EditIssueOption.title]
+empty = "omit it to keep the title"
+reason = "The handler ignores an empty one (routers/api/v1/repo/issue.go)."
+
+[EditIssueOption.unset_due_date]
+doc = "true removes the due date."
+
 [EditLabelOption.color]
 doc = "Hex color of 6 or 3 digits, with or without #."
 
@@ -305,7 +416,7 @@ reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo
 doc = "All labels the pull request shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."
 
 [EditPullRequestOption.milestone]
-empty = "EditIssue with milestone = 0 takes a pull request off its milestone"
+empty = "IssueEditIssue with milestone = 0 takes a pull request off its milestone"
 reason = "The handler ignores 0 (routers/api/v1/repo/pull.go)."
 
 [EditPullRequestOption.title]
@@ -467,6 +578,21 @@ items = ["integer", "string"]
 reason = "routers/api/v1/repo/issue_label.go takes label IDs or names, not both; omitted, a replace removes every label."
 doc = "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."
 
+[IssueMeta.index]
+required = true
+reason = "Omitted, the handler looks for an issue 0, which no repository has (routers/api/v1/repo/issue_dependency.go)."
+doc = "The number of the other issue in its repository, not its id."
+
+[IssueMeta.owner]
+filled = "owner"
+reason = "Omitted, the handler looks for a repository without an owner (routers/api/v1/repo/issue_dependency.go)."
+doc = "The owner of the repository of the other issue. Gitea can be set to refuse another repository."
+
+[IssueMeta.repo]
+filled = "repo"
+reason = "Omitted, the handler looks for a repository without a name (routers/api/v1/repo/issue_dependency.go)."
+doc = "The name of the repository of the other issue."
+
 [MigrateRepoOptions.issues]
 doc = "Ignored with service git and with mirror."
 
@@ -607,6 +733,9 @@ reason = "The handler parses it as an int64 path parameter."
 type = "integer"
 reason = "The handler parses it as an int64 path parameter."
 
+[downloadActionsRunJobLogs.job_id]
+doc = "A job id from ListWorkflowRunJobs."
+
 [forceCancelWorkflowRun.run]
 doc = "The id of the run from GetWorkflowRuns, not its run_number."
 
@@ -698,6 +827,9 @@ doc = "A job id from ListWorkflowRunJobs."
 [getWorkflowRunAttempt.run]
 doc = "The id of the run from GetWorkflowRuns, not its run_number."
 
+[getWorkflowRunLogs.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
 [getWorkflowRuns.event]
 doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
 
@@ -715,12 +847,20 @@ doc = "GetGeneralAttachmentSettings shows the size and the types that Gitea take
 empty = "omit it to keep the name of the file"
 reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/issue_attachment.go)."
 
+[issueCreateIssueBlocking.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
 [issueCreateIssueCommentAttachment.attachment]
 doc = "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."
 
 [issueCreateIssueCommentAttachment.name]
 empty = "omit it to keep the name of the file"
 reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/issue_comment_attachment.go)."
+
+[issueCreateIssueDependencies.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
 
 [issueDeleteIssueAttachment.attachment_id]
 doc = "The id of the attachment, not its uuid."
@@ -774,6 +914,14 @@ doc = "Comma separated names or IDs of milestones of the repository: issues in a
 
 [issueListIssues.q]
 doc = "Search string. Gitea looks it up in an index: an issue changed a moment ago may be missing."
+
+[issueRemoveIssueBlocking.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[issueRemoveIssueDependencies.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
 
 [issueRemoveLabel.id]
 doc = "The id of the label, not its name."
@@ -875,6 +1023,14 @@ doc = "The id of the label, not its name."
 [orgGetLabel.id]
 doc = "The id of the label, not its name."
 
+[repoCreateKey.key]
+doc = "The public key as OpenSSH writes it, the whole line: ssh-ed25519 AAAA... user@host."
+
+[repoCreateKey.read_only]
+default = true
+reason = "Omitted, the handler makes a key that can push (routers/api/v1/repo/key.go)."
+doc = "true lets the key only clone and fetch, false also push."
+
 [repoCreatePullReviewCommentReply.id]
 doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
 
@@ -919,6 +1075,10 @@ required = false
 reason = "Gitea also serves contents-ext without a path, for the root (routers/api/v1/api.go)."
 doc = "Path of a directory, file, symlink or submodule. Omit it for the root."
 
+[repoGetFileContents.body]
+json = "GetFilesOptions"
+reason = "The handler reads the body of repoGetFileContentsPost from it (routers/api/v1/repo/file.go)."
+
 [repoGetGitHook.id]
 doc = "The name of the hook: pre-receive, update or post-receive."
 
@@ -933,6 +1093,11 @@ doc = "Path of the file in the repository."
 
 [repoGetReleaseAttachment.attachment_id]
 doc = "The id of the attachment, not its uuid."
+
+[repoListGitRefs.ref]
+required = false
+reason = "Without it the path is that of repoListAllGitRefs."
+doc = "Beginning of the names to list, without refs/: heads for branches, tags, or heads/release/ for the branches under it. Omit it for all."
 
 [repoResolvePullReviewComment.id]
 doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
@@ -977,6 +1142,10 @@ reason = "The handler parses it as an int64 path parameter."
 [updateUserSecret.secretname]
 doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
 
+[userCreateToken.username]
+filled = "the user of the token of this server"
+reason = "The path needs a name, and the server can ask Gitea for its own."
+
 [userCurrentDeleteGPGKey.id]
 doc = "The numeric id from UserCurrentListGPGKeys, not the hex key_id."
 
@@ -988,6 +1157,17 @@ doc = "The numeric id from UserCurrentListGPGKeys, not the hex key_id."
 
 [userCurrentGetKey.id]
 doc = "The numeric id from UserCurrentListKeys, not the fingerprint."
+
+[userDeleteAccessToken.token]
+doc = "The id of the token from UserGetTokens, or its name; not the secret."
+
+[userDeleteAccessToken.username]
+filled = "the user of the token of this server"
+reason = "The path needs a name, and the server can ask Gitea for its own."
+
+[userGetTokens.username]
+filled = "the user of the token of this server"
+reason = "The path needs a name, and the server can ask Gitea for its own."
 
 [userListActivityFeeds.only-performed-by]
 doc = "Only what this user did. Otherwise also what others did in repositories the user watches."

@@ -16,7 +16,7 @@ from spec import AMENDMENTS, TABLE, endpoint_of, inputs_of, open_inputs
 
 REPO = {"owner": "me", "repo": "proj"}
 HOOK = {"id": 1, "events": ["push"], "branch_filter": "", "authorization_header": ""}
-NEW_HOOK = {"config": {"url": "https://x.test", "content_type": "json"}}
+NEW_HOOK = {"type": "gitea", "config": {"url": "https://x.test", "content_type": "json"}}
 TRACKER = {
     "external_tracker_url": "https://x.test", "external_tracker_format": "",
     "external_tracker_style": "numeric", "external_tracker_regexp_pattern": "",
@@ -174,9 +174,9 @@ REFUSED_IN_ADMIN = [
     # Values of a closed list.
     ("RepoEditHook", REPO | HOOK | {"events": ["pull_requests"]}, "events.0 - Input should be 'create', "),
     ("RepoEditHook", REPO | HOOK | {"events": []}, "events - must not be empty: "),
-    ("CreateRepoWebhook", REPO | NEW_HOOK | {"events": ["push", "pull_requests"]}, "events.1 - Input should be 'create', "),
-    ("CreateOrgWebhook", {"org": "o"} | NEW_HOOK | {"events": ["x"]}, "events.0 - Input should be 'create', "),
-    ("CreateUserWebhook", NEW_HOOK | {"events": []}, "events - List should have at least 1 item"),
+    ("RepoCreateHook", REPO | NEW_HOOK | {"events": ["push", "pull_requests"]}, "events.1 - Input should be 'create', "),
+    ("OrgCreateHook", {"org": "o"} | NEW_HOOK | {"events": ["x"]}, "events.0 - Input should be 'create', "),
+    ("UserCreateHook", NEW_HOOK | {"events": []}, "events - must not be empty: name an event to send"),
     ("AdminCreateHook", NEW_HOOK | {"events": ["x"]}, "events.0 - Input should be 'create', "),
     # An input that Gitea forgets, and an empty value that it skips.
     ("RepoForceMergePullRequest", REPO | {"index": 1, "do": "merge", "merge_when_checks_succeed": True}, "merge_when_checks_succeed - Gitea schedules such a merge without force_merge; "),
@@ -191,8 +191,18 @@ REFUSED = [
     # Labels.
     ("IssueAddLabel", REPO | {"index": 1, "labels": []}, "labels - must not be empty: pass a label to add"),
     ("IssueReplaceLabels", REPO | {"index": 1, "labels": [1, "bug"]}, "labels.list[int].1 - Input should be a valid integer"),
-    ("CreateIssue", REPO | {"title": "t", "labels": [1, "bug"]}, "labels.list[int].1 - Input should be a valid integer"),
+    ("IssueCreateIssue", REPO | {"title": "t", "labels": [1, "bug"]}, "labels.list[int].1 - Input should be a valid integer"),
     ("RepoCreatePullRequest", REPO | {"title": "t", "head": "h", "base": "b", "labels": ["bug", 1]}, "labels.list[str].1 - Input should be a valid string"),
+    # An issue.
+    ("IssueCreateIssue", REPO | {"title": "t"}, "body must contain a <brief>"),
+    ("IssueEditIssue", REPO | {"index": 1, "body": "no summary"}, "body must contain a <brief>"),
+    ("IssueCreateIssue", REPO | {"title": "t", "milestone": 0}, "milestone - must not be 0: omit it for no milestone"),
+    ("IssueEditIssue", REPO | {"index": 1, "state": "close"}, "state - Input should be 'open' or 'closed'"),
+    (
+        "IssueEditIssue", REPO | {"index": 1, "due_date": "2026-01-31T00:00:00Z", "unset_due_date": True},
+        "pass either due_date or unset_due_date, not both",
+    ),
+    ("IssueCreateIssueBlocking", REPO | {"index": 1}, "body_index - Field required"),
     # Settings of a repository.
     ("RepoEdit", REPO | {"external_wiki": {"external_wiki_url": "https://x.test"}}, "external_wiki is taken only if has_wiki is true"),
     ("RepoEdit", REPO | {"external_tracker": TRACKER, "has_issues": False}, "external_tracker is taken only if has_issues is true"),
@@ -219,9 +229,9 @@ REFUSED = [
     ("RepoEditRelease", REPO | {"id": 1, "target_commitish": ""}, "target_commitish - must not be empty: "),
     ("RepoEditPullRequest", REPO | {"index": 1, "title": ""}, "title - must not be empty: "),
     ("RepoEditPullRequest", REPO | {"index": 1, "base": ""}, "base - must not be empty: "),
-    ("RepoEditPullRequest", REPO | {"index": 1, "milestone": 0}, "milestone - must not be 0: EditIssue with milestone = 0"),
+    ("RepoEditPullRequest", REPO | {"index": 1, "milestone": 0}, "milestone - must not be 0: IssueEditIssue with milestone = 0"),
     ("IssueEditMilestone", REPO | {"id": "1", "title": ""}, "title - must not be empty: "),
-    ("EditIssue", REPO | {"index": 1, "title": ""}, "title - String should have at least 1 character"),
+    ("IssueEditIssue", REPO | {"index": 1, "title": ""}, "title - must not be empty: "),
     ("UpdateRepoVariable", REPO | {"variablename": "V", "value": "1", "description": "", "name": ""}, "name - must not be empty: "),
     ("RepoEditReleaseAttachment", REPO | {"id": 1, "attachment_id": 1, "name": ""}, "name - must not be empty: "),
     ("CreateCurrentUserRepo", {"name": "r", "private": True, "license": "MIT"}, "license is taken only if auto_init is true"),
@@ -279,7 +289,7 @@ def test_the_same_in_other_groups(offline: AgentSimulator, group, operation, par
 
 
 def test_new_hooks_take_the_events_that_an_edit_takes(offline: AgentSimulator) -> None:
-    for operation in ("CreateRepoWebhook", "CreateOrgWebhook", "CreateUserWebhook", "AdminCreateHook"):
+    for operation in ("RepoCreateHook", "OrgCreateHook", "UserCreateHook", "AdminCreateHook"):
         events = offline.op(ADMIN, "schema", op=operation)["properties"]["events"]
         assert events["items"]["enum"] == AMENDMENTS["EditHookOption"]["events"]["enum"]
         assert events["minItems"] == 1
@@ -334,7 +344,7 @@ LABELLED = {
     "IssueReplaceLabels": {"index": 1},
     "RepoEditPullRequest": {"index": 1},
     "RepoCreatePullRequest": {"title": "t", "head": "h", "base": "b", "body": "<brief>b</brief>"},
-    "CreateIssue": {"title": "t", "body": "<brief>b</brief>"},
+    "IssueCreateIssue": {"title": "t", "body": "<brief>b</brief>"},
 }
 
 
@@ -395,14 +405,17 @@ def test_no_labels_are_sent_as_an_empty_list_and_need_no_lookup(operation: str) 
     assert json.loads(request.content)["labels"] == []
 
 
-@pytest.mark.parametrize(("milestone", "known"), [(4, True), (5, False), (7, False)])
-def test_a_new_issue_gets_its_milestone_or_is_refused(milestone: int, known: bool) -> None:
+@pytest.mark.parametrize(("milestone", "known"), [(4, True), (5, False), (7, False), (-1, False)])
+@pytest.mark.parametrize(
+    ("operation", "params"), [("IssueCreateIssue", LABELLED["IssueCreateIssue"]), ("IssueEditIssue", {"index": 1})]
+)
+def test_an_issue_gets_a_milestone_of_its_repository_or_none(operation, params, milestone: int, known: bool) -> None:
     gitea = Gitea()
 
-    error = gitea.call(WRITE, "CreateIssue", **REPO, **LABELLED["CreateIssue"], milestone_id=milestone)
+    error = gitea.call(WRITE, operation, **REPO, **params, milestone=milestone)
 
     assert (error is None, len(gitea.requests)) == (known, known)
-    assert known or error.startswith(f"milestone_id: me/proj has no milestone {milestone}, ")
+    assert known or error.startswith(f"milestone: me/proj has no milestone {milestone}, ")
 
 
 @pytest.mark.parametrize(

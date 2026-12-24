@@ -128,6 +128,19 @@
     {"name": "repo", "type": "string", "required": true}
    ]
   },
+  "AdminCreateHook": {
+   "group": "gitea_admin_write",
+   "doc": "Create a webhook of the whole instance.\n\nWithout is_system_webhook in config it is a default webhook: Gitea copies it into every new repository,\nand the old ones do not get it. AdminListHooks shows those only with type = default or all.",
+   "inputs": [
+    {"name": "config", "type": {"map": ["string", "string"]}, "required": true, "doc": "url and content_type (json or form) are needed. is_system_webhook = \"true\" makes it fire for every repository. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."},
+    {"name": "events", "type": {"list": {"enum": ["create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status", "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label", "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign", "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review", "pull_request_review_request", "pull_request_sync"]}}, "required": true, "empty": "name an event to send", "doc": "The events to send. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request. Not empty: name an event to send."},
+    {"name": "type", "type": {"enum": ["dingtalk", "discord", "gitea", "gogs", "msteams", "slack", "telegram", "feishu", "wechatwork", "packagist"]}, "required": true, "doc": "Whose format to send. Not packagist: Gitea takes its settings in the web UI only, so a webhook made here never sends anything."},
+    {"name": "active", "type": "bool", "default": true, "doc": "false makes a webhook that sends nothing until it is switched on."},
+    {"name": "authorization_header", "type": "string", "doc": "The value of the Authorization header to send, such as Bearer abc123."},
+    {"name": "branch_filter", "type": "string", "doc": "Glob of the branches whose events are sent, such as main or release/*. Omit it for all branches."},
+    {"name": "name", "type": "string", "doc": "Optional human-readable name for the webhook."}
+   ]
+  },
   "AdminCreateOrg": {
    "group": "gitea_admin_write",
    "doc": "Create an organization",
@@ -639,6 +652,17 @@
     {"name": "variablename", "type": "string", "required": true, "doc": "name of the variable."}
    ]
   },
+  "DownloadActionsRunJobLogs": {
+   "group": "gitea_read",
+   "doc": "Get the log of a workflow job as text.\n\nA 404 error if the job has not started or its log has expired.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "job_id", "type": "int", "required": true, "doc": "A job id from ListWorkflowRunJobs."},
+    {"name": "tail", "type": "int", "default": 200, "min": 0, "doc": "How many of the last lines to return; 0 for all."},
+    {"name": "filter", "type": "string", "doc": "Return only the lines that match this Python regex, whatever their case, such as error|fail|fatal; `tail` counts these lines."}
+   ]
+  },
   "DownloadArtifact": {
    "group": "gitea_read",
    "doc": "Get the file of an artifact, as a rule a zip.\n\nAn expired artifact still has metadata, but no file.",
@@ -1023,6 +1047,17 @@
     {"name": "attempt", "type": "int", "required": true, "doc": "logical attempt number of the run."}
    ]
   },
+  "GetWorkflowRunLogs": {
+   "group": "gitea_read",
+   "doc": "Get the logs of the latest attempt of a workflow run as text, one item for the log of each job.\n\nAnswers [{file, log}]. `file` is Gitea's name for the log, {workflow}-{job name}-{task id}.log with some\ncharacters replaced and a long name cut, so it does not identify the job: DownloadActionsRunJobLogs reads\nthe log of a job by its id. A job that has not run, or whose log has expired or cannot be opened, is\nmissing; if no job has a log, Gitea answers with a 404 error. More than 20 MiB of logs, packed or\nunpacked, are refused.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "run", "type": "int", "required": true, "doc": "The id of the run from GetWorkflowRuns, not its run_number."},
+    {"name": "tail", "type": "int", "default": 100, "min": 0, "doc": "How many of the last lines of each log to return; 0 for all."},
+    {"name": "filter", "type": "string", "doc": "Return only the lines that match this Python regex, whatever their case, such as error|fail|fatal; `tail` counts these lines."}
+   ]
+  },
   "GetWorkflowRuns": {
    "group": "gitea_read",
    "doc": "Lists all runs for a repository run",
@@ -1120,6 +1155,26 @@
     {"name": "body", "type": "string", "required": true, "doc": "Body is the comment text content."}
    ]
   },
+  "IssueCreateIssue": {
+   "group": "gitea_write",
+   "doc": "Create an issue.\n\nIf the user of the token may not write to the issues of the repository, Gitea leaves out assignees,\nlabels, milestone and due_date and does not say so.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "title", "type": "string", "required": true},
+    {"name": "assignees", "type": {"list": "string"}, "doc": "Usernames, not IDs or display names."},
+    {"name": "body", "type": "string", "doc": "The text as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
+    {"name": "closed", "type": "bool", "doc": "Whether to close the issue at once."},
+    {"name": "due_date", "type": "datetime", "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."},
+    {"name": "milestone", "type": "int", "empty": "omit it for no milestone", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call. Not 0: omit it for no milestone."},
+    {"name": "projects", "type": {"list": "int"}, "doc": "IDs of projects from RepoListProjects, OrgListProjects or UserListProjects."},
+    {"name": "ref", "type": "string", "doc": "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main."}
+   ],
+   "closed": [
+    {"name": "assignee", "why": "Gitea deprecates it: use assignees."}
+   ]
+  },
   "IssueCreateIssueAttachment": {
    "group": "gitea_write",
    "doc": "Attach a file to an issue or a pull request.",
@@ -1131,6 +1186,18 @@
     {"name": "name", "type": "string", "empty": "omit it to keep the name of the file", "doc": "name of the attachment. Not empty: omit it to keep the name of the file."}
    ]
   },
+  "IssueCreateIssueBlocking": {
+   "group": "gitea_write",
+   "doc": "Make an issue block another one, which then cannot be closed first.\n\nindex is the issue that blocks, body_index the one that it blocks.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "body_index", "type": "int", "required": true, "doc": "The number of the other issue in its repository, not its id."},
+    {"name": "body_owner", "type": "string", "doc": "The owner of the repository of the other issue. Gitea can be set to refuse another repository. Default: owner."},
+    {"name": "body_repo", "type": "string", "doc": "The name of the repository of the other issue. Default: repo."}
+   ]
+  },
   "IssueCreateIssueCommentAttachment": {
    "group": "gitea_write",
    "doc": "Attach a file to a comment.",
@@ -1140,6 +1207,18 @@
     {"name": "id", "type": "int", "required": true, "doc": "id of the comment."},
     {"name": "attachment", "type": "file", "required": true, "doc": "GetGeneralAttachmentSettings shows the size and the types that Gitea takes."},
     {"name": "name", "type": "string", "empty": "omit it to keep the name of the file", "doc": "name of the attachment. Not empty: omit it to keep the name of the file."}
+   ]
+  },
+  "IssueCreateIssueDependencies": {
+   "group": "gitea_write",
+   "doc": "Make an issue depend on another one, which then has to be closed first.\n\nindex is the issue that depends, body_index the one that it depends on.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "body_index", "type": "int", "required": true, "doc": "The number of the other issue in its repository, not its id."},
+    {"name": "body_owner", "type": "string", "doc": "The owner of the repository of the other issue. Gitea can be set to refuse another repository. Default: owner."},
+    {"name": "body_repo", "type": "string", "doc": "The name of the repository of the other issue. Default: repo."}
    ]
   },
   "IssueCreateLabel": {
@@ -1330,6 +1409,28 @@
     {"name": "index", "type": "int", "required": true, "doc": "this parameter is ignored."},
     {"name": "id", "type": "int", "required": true, "doc": "id of the comment to edit."},
     {"name": "body", "type": "string", "required": true, "doc": "Body is the updated comment text content."}
+   ]
+  },
+  "IssueEditIssue": {
+   "group": "gitea_write",
+   "doc": "Edit an issue or a pull request; what is omitted stays as it is.\n\nLabels are changed by IssueReplaceLabels and IssueAddLabel. If the user of the token has only written\nthe issue and may not write to the others, Gitea leaves out assignees, milestone, projects and due_date\nand does not say so.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue to edit."},
+    {"name": "assignees", "type": {"list": "string"}, "doc": "Usernames of all assignees that the issue shall have; [] removes them."},
+    {"name": "body", "type": "string", "doc": "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
+    {"name": "content_version", "type": "int", "doc": "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and changes nothing."},
+    {"name": "due_date", "type": "datetime", "not_with": ["unset_due_date"], "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z. Not together with unset_due_date."},
+    {"name": "milestone", "type": "int", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title; 0 takes the issue off its milestone. An unknown one refuses the call."},
+    {"name": "projects", "type": {"list": "int"}, "doc": "IDs of all projects that the issue shall be in, from RepoListProjects, OrgListProjects or UserListProjects; [] removes it from all."},
+    {"name": "ref", "type": "string", "doc": "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main; \"\" for none."},
+    {"name": "state", "type": {"enum": ["open", "closed"]}},
+    {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "Not empty: omit it to keep the title."},
+    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date."}
+   ],
+   "closed": [
+    {"name": "assignee", "why": "Gitea deprecates it: use assignees."}
    ]
   },
   "IssueEditIssueAttachment": {
@@ -1637,6 +1738,30 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
     {"name": "assignees", "type": {"list": "string"}}
+   ]
+  },
+  "IssueRemoveIssueBlocking": {
+   "group": "gitea_delete",
+   "doc": "Stop an issue from blocking another one.\n\nindex is the issue that blocks, body_index the one that it blocks.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "body_index", "type": "int", "required": true, "doc": "The number of the other issue in its repository, not its id."},
+    {"name": "body_owner", "type": "string", "doc": "The owner of the repository of the other issue. Gitea can be set to refuse another repository. Default: owner."},
+    {"name": "body_repo", "type": "string", "doc": "The name of the repository of the other issue. Default: repo."}
+   ]
+  },
+  "IssueRemoveIssueDependencies": {
+   "group": "gitea_delete",
+   "doc": "Remove a dependency of an issue on another one.\n\nindex is the issue that depends, body_index the one that it depends on.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
+    {"name": "body_index", "type": "int", "required": true, "doc": "The number of the other issue in its repository, not its id."},
+    {"name": "body_owner", "type": "string", "doc": "The owner of the repository of the other issue. Gitea can be set to refuse another repository. Default: owner."},
+    {"name": "body_repo", "type": "string", "doc": "The name of the repository of the other issue. Default: repo."}
    ]
   },
   "IssueRemoveLabel": {
@@ -2019,6 +2144,20 @@
     {"name": "repo_admin_change_team_access", "type": "bool", "doc": "Whether repository administrators can change team access."},
     {"name": "visibility", "type": {"enum": ["public", "limited", "private"]}, "unless_public": {"is": "private", "required": true}, "doc": "possible values are `public` (default), `limited` or `private`."},
     {"name": "website", "type": "string", "doc": "The website URL of the organization."}
+   ]
+  },
+  "OrgCreateHook": {
+   "group": "gitea_admin_write",
+   "doc": "Create a webhook of an organization, for all its repositories.",
+   "inputs": [
+    {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
+    {"name": "config", "type": {"map": ["string", "string"]}, "required": true, "doc": "url and content_type (json or form) are needed. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."},
+    {"name": "events", "type": {"list": {"enum": ["create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status", "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label", "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign", "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review", "pull_request_review_request", "pull_request_sync"]}}, "required": true, "empty": "name an event to send", "doc": "The events to send. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request. Not empty: name an event to send."},
+    {"name": "type", "type": {"enum": ["dingtalk", "discord", "gitea", "gogs", "msteams", "slack", "telegram", "feishu", "wechatwork", "packagist"]}, "required": true, "doc": "Whose format to send. Not packagist: Gitea takes its settings in the web UI only, so a webhook made here never sends anything."},
+    {"name": "active", "type": "bool", "default": true, "doc": "false makes a webhook that sends nothing until it is switched on."},
+    {"name": "authorization_header", "type": "string", "doc": "The value of the Authorization header to send, such as Bearer abc123."},
+    {"name": "branch_filter", "type": "string", "doc": "Glob of the branches whose events are sent, such as main or release/*. Omit it for all branches."},
+    {"name": "name", "type": "string", "doc": "Optional human-readable name for the webhook."}
    ]
   },
   "OrgCreateLabel": {
@@ -2853,6 +2992,16 @@
     {"name": "branch_name", "why": "Gitea deprecates it; pass rule_name."}
    ]
   },
+  "RepoCreateDeployToken": {
+   "group": "gitea_admin_write",
+   "doc": "Add a deploy token to a repository: a password for git over HTTPS that opens this repository only.\n\nOnly this answer shows it, in `token`. RepoListKeys and RepoDeleteKey list and delete it as a deploy key.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "title", "type": "string", "required": true, "doc": "Name of the token, at most 50 characters, unique among the deploy keys and tokens of the repository."},
+    {"name": "read_only", "type": "bool", "default": true, "doc": "true lets the token only clone and fetch, false also push."}
+   ]
+  },
   "RepoCreateFile": {
    "group": "gitea_write",
    "doc": "Create a file in a repository",
@@ -2871,6 +3020,32 @@
    ],
    "closed": [
     {"name": "force_push", "why": "RepoForcePushFiles in gitea_execute overwrites an existing branch."}
+   ]
+  },
+  "RepoCreateHook": {
+   "group": "gitea_admin_write",
+   "doc": "Create a webhook of a repository.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "config", "type": {"map": ["string", "string"]}, "required": true, "doc": "url and content_type (json or form) are needed. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."},
+    {"name": "events", "type": {"list": {"enum": ["create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status", "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label", "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign", "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review", "pull_request_review_request", "pull_request_sync"]}}, "required": true, "empty": "name an event to send", "doc": "The events to send. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request. Not empty: name an event to send."},
+    {"name": "type", "type": {"enum": ["dingtalk", "discord", "gitea", "gogs", "msteams", "slack", "telegram", "feishu", "wechatwork", "packagist"]}, "required": true, "doc": "Whose format to send. Not packagist: Gitea takes its settings in the web UI only, so a webhook made here never sends anything."},
+    {"name": "active", "type": "bool", "default": true, "doc": "false makes a webhook that sends nothing until it is switched on."},
+    {"name": "authorization_header", "type": "string", "doc": "The value of the Authorization header to send, such as Bearer abc123."},
+    {"name": "branch_filter", "type": "string", "doc": "Glob of the branches whose events are sent, such as main or release/*. Omit it for all branches."},
+    {"name": "name", "type": "string", "doc": "Optional human-readable name for the webhook."}
+   ]
+  },
+  "RepoCreateKey": {
+   "group": "gitea_admin_write",
+   "doc": "Add a deploy key to a repository: an SSH key that opens this repository only.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "key", "type": "string", "required": true, "doc": "The public key as OpenSSH writes it, the whole line: ssh-ed25519 AAAA... user@host."},
+    {"name": "title", "type": "string", "required": true, "doc": "Title of the key to add."},
+    {"name": "read_only", "type": "bool", "default": true, "doc": "true lets the key only clone and fetch, false also push."}
    ]
   },
   "RepoCreateProject": {
@@ -3440,7 +3615,7 @@
     {"name": "content_version", "type": "int", "doc": "The current version of the pull request content to detect conflicts during editing."},
     {"name": "due_date", "type": "datetime", "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "All labels the pull request shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."},
-    {"name": "milestone", "type": "int", "empty": "EditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The new milestone ID for the pull request. Not 0: EditIssue with milestone = 0 takes a pull request off its milestone."},
+    {"name": "milestone", "type": "int", "empty": "IssueEditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The new milestone ID for the pull request. Not 0: IssueEditIssue with milestone = 0 takes a pull request off its milestone."},
     {"name": "state", "type": "string", "doc": "The new state for the pull request."},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "The new title for the pull request. Not empty: omit it to keep the title."},
     {"name": "unset_due_date", "type": "bool", "doc": "Whether to remove the current deadline."}
@@ -3670,6 +3845,16 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "filepath", "type": "string", "required": true, "doc": "filepath of file to get."},
     {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
+   ]
+  },
+  "RepoGetFileContents": {
+   "group": "gitea_read",
+   "doc": "Get the metadata and contents of requested files, with a token that may only read.\n\nRepoGetFileContentsPost does the same with a longer list: here the names go into the URL, and Gitea wants\na token that may write for the other. The answer is the same: {items, next}, where `next` is the params\nto get the files that did not fit.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."},
+    {"name": "files", "type": {"list": "string"}, "doc": "Files is the list of file paths to retrieve."}
    ]
   },
   "RepoGetFileContentsPost": {
@@ -4033,6 +4218,15 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true}
+   ]
+  },
+  "RepoListGitRefs": {
+   "group": "gitea_read",
+   "doc": "List the git references of a repository: branches, tags and those of pull requests.\n\nIf there is none, Gitea answers with a 404 error, not with an empty list.",
+   "inputs": [
+    {"name": "owner", "type": "string", "required": true},
+    {"name": "repo", "type": "string", "required": true},
+    {"name": "ref", "type": "string", "doc": "Beginning of the names to list, without refs/: heads for branches, tags, or heads/release/ for the branches under it. Omit it for all."}
    ]
   },
   "RepoListHooks": {
@@ -4798,6 +4992,19 @@
     {"name": "username", "type": "string", "required": true, "doc": "username of the user to check."}
    ]
   },
+  "UserCreateHook": {
+   "group": "gitea_admin_write",
+   "doc": "Create a webhook of the user of the token, for all repositories of this user.",
+   "inputs": [
+    {"name": "config", "type": {"map": ["string", "string"]}, "required": true, "doc": "url and content_type (json or form) are needed. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."},
+    {"name": "events", "type": {"list": {"enum": ["create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status", "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label", "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign", "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review", "pull_request_review_request", "pull_request_sync"]}}, "required": true, "empty": "name an event to send", "doc": "The events to send. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request. Not empty: name an event to send."},
+    {"name": "type", "type": {"enum": ["dingtalk", "discord", "gitea", "gogs", "msteams", "slack", "telegram", "feishu", "wechatwork", "packagist"]}, "required": true, "doc": "Whose format to send. Not packagist: Gitea takes its settings in the web UI only, so a webhook made here never sends anything."},
+    {"name": "active", "type": "bool", "default": true, "doc": "false makes a webhook that sends nothing until it is switched on."},
+    {"name": "authorization_header", "type": "string", "doc": "The value of the Authorization header to send, such as Bearer abc123."},
+    {"name": "branch_filter", "type": "string", "doc": "Glob of the branches whose events are sent, such as main or release/*. Omit it for all branches."},
+    {"name": "name", "type": "string", "doc": "Optional human-readable name for the webhook."}
+   ]
+  },
   "UserCreateOAuth2Application": {
    "group": "gitea_admin_write",
    "doc": "creates a new OAuth2 application",
@@ -4812,6 +5019,16 @@
    "group": "gitea_admin_write",
    "doc": "Get a user's actions runner registration token",
    "inputs": []
+  },
+  "UserCreateToken": {
+   "group": "gitea_admin_write",
+   "doc": "Create an access token of a user.\n\nOnly this answer shows it, in `sha1`. Gitea wants a password here and takes an access token in its place;\nthe new token then cannot have more scopes than that one.",
+   "inputs": [
+    {"name": "name", "type": "string", "required": true, "doc": "Name of the token, unique among those of the user."},
+    {"name": "scopes", "type": {"list": "string"}, "required": true, "doc": "What the token may do: all, or read: and write: with activitypub, admin, issue, misc, notification, organization, package, repository or user, such as write:repository."},
+    {"name": "username", "type": "string", "doc": "username of the user whose token is to be created. Default: the user of the token of this server."},
+    {"name": "password", "type": "string", "empty": "omit it to use the token of this server", "doc": "The password of the user, or an access token with the scope write:user or all. Default: the token of this server, which opens other users only if it is an admin's."}
+   ]
   },
   "UserCurrentAddIssueToProjectColumn": {
    "group": "gitea_write",
@@ -5140,6 +5357,15 @@
     {"name": "before", "type": "datetime", "doc": "Only show times updated before the given time. This is a timestamp in RFC 3339 format. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."}
    ]
   },
+  "UserDeleteAccessToken": {
+   "group": "gitea_admin_write",
+   "doc": "Delete an access token of a user; it stops working at once.\n\nGitea wants a password here and takes an access token in its place. Without the token of this server\nevery later call fails until it gets a new one.",
+   "inputs": [
+    {"name": "token", "type": "string", "required": true, "doc": "The id of the token from UserGetTokens, or its name; not the secret."},
+    {"name": "username", "type": "string", "doc": "username of the user whose token is to be deleted. Default: the user of the token of this server."},
+    {"name": "password", "type": "string", "empty": "omit it to use the token of this server", "doc": "The password of the user, or an access token with the scope write:user or all. Default: the token of this server, which opens other users only if it is an admin's."}
+   ]
+  },
   "UserDeleteAvatar": {
    "group": "gitea_delete",
    "doc": "Delete Avatar",
@@ -5218,6 +5444,18 @@
    "inputs": [
     {"name": "page", "type": "int", "doc": "Page number, from 1: answers {items, next}, where `next` is the params of the next page, absent after the last. Omit for the whole list."},
     {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50}
+   ]
+  },
+  "UserGetTokens": {
+   "group": "gitea_read",
+   "doc": "List the access tokens of a user, without the secrets.\n\nGitea wants a password here and takes an access token in its place.",
+   "inputs": [
+    {"name": "username", "type": "string", "doc": "username of to user whose access tokens are to be listed. Default: the user of the token of this server."},
+    {"name": "password", "type": "string", "empty": "omit it to use the token of this server", "doc": "The password of the user, or an access token with the scope read:user or all. Default: the token of this server, which opens other users only if it is an admin's."}
+   ],
+   "closed": [
+    {"name": "page", "why": "The server reads all pages: the params of a next page would repeat the password."},
+    {"name": "limit", "why": "The server reads all pages, see `page`."}
    ]
   },
   "UserListActivityFeeds": {
@@ -5396,6 +5634,11 @@
     {"name": "key_id", "type": "string", "required": true, "doc": "The hex key_id of the key, as UserCurrentListGPGKeys shows it."},
     {"name": "armored_signature", "type": "string", "required": true, "doc": "An armored detached signature of the token from GetVerificationToken: echo -n TOKEN | gpg --armor --detach-sign -u KEY_ID."}
    ]
+  },
+  "gitea_version": {
+   "group": "root",
+   "doc": "Get the versions of this MCP server and of the Gitea behind it.",
+   "inputs": []
   }
  }
 }

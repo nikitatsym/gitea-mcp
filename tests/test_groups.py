@@ -10,7 +10,6 @@ import re
 
 import pytest
 from spec import CODEGEN, TABLE, endpoint_of
-from test_swagger_conformance import endpoints_by_hand
 
 from gitea_mcp.core import groups
 from gitea_mcp.server import server
@@ -32,12 +31,7 @@ ACCESS = {
 README = (CODEGEN.parent / "README.md").read_text("utf-8")
 
 GROUP_OF = {operation.name: operation.group.name for operation in server.operations}
-ENDPOINTS = endpoints_by_hand() | {
-    name: {(endpoint_of(name).path, endpoint_of(name).method)} for name in TABLE
-}
-CHANGED_PATH = {
-    name: path for name, found in ENDPOINTS.items() for path, method in found if method != "GET"
-}
+CHANGED_PATH = {name: endpoint_of(name).path for name in TABLE if endpoint_of(name).method != "GET"}
 
 
 def _in(*names: str) -> set[str]:
@@ -51,7 +45,7 @@ def test_access_and_the_instance_are_managed_in_one_group() -> None:
         if path.startswith("/admin/") or ACCESS.keys() & {*path.split("/")}
     }
     # The test of a webhook only sends once more, and an issue can block another one.
-    others = {"RepoTestHook", "AddIssueBlock", "RemoveIssueBlock"}
+    others = {"RepoTestHook", "IssueCreateIssueBlocking", "IssueRemoveIssueBlocking"}
     # The forced merge goes past the protection of a branch.
     expected = managing - others | {"RepoForceMergePullRequest"}
 
@@ -59,7 +53,7 @@ def test_access_and_the_instance_are_managed_in_one_group() -> None:
 
 
 def test_what_changes_nothing_is_in_a_group_that_reads() -> None:
-    reading = ENDPOINTS.keys() - CHANGED_PATH.keys() - _in("root")
+    reading = TABLE.keys() - CHANGED_PATH.keys() - _in("root")
     # These send a text or a list of files, too long for a query, and WorkflowRunsWait polls.
     reading |= {"RenderMarkdown", "RenderMarkdownRaw", "RenderMarkup", "RepoGetFileContentsPost"}
 

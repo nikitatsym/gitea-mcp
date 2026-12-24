@@ -150,7 +150,7 @@ def test_a_variable_and_a_secret(agent: AgentSimulator, level: str, where: dict[
 
 def test_a_webhook(agent: AgentSimulator) -> None:
     config = {"url": "https://hook.test", "content_type": "json"}
-    hook = REPO | {"id": agent.op(ADMIN, "CreateRepoWebhook", **REPO, config=config, events=["push"])["id"]}
+    hook = REPO | {"id": agent.op(ADMIN, "RepoCreateHook", **REPO, type="gitea", config=config, events=["push"])["id"]}
 
     def state() -> dict[str, Any]:
         found = agent.op(READ, "RepoGetHook", **hook)
@@ -170,10 +170,10 @@ def test_a_webhook(agent: AgentSimulator) -> None:
 
 
 def test_every_webhook_event_is_known_to_gitea(agent: AgentSimulator) -> None:
-    schema = agent.op(ADMIN, "schema", op="CreateRepoWebhook")
+    schema = agent.op(ADMIN, "schema", op="RepoCreateHook")
     config = {"url": "https://events.test", "content_type": "json"}
     for event in schema["properties"]["events"]["items"]["enum"]:
-        hook = agent.op(ADMIN, "CreateRepoWebhook", **REPO, config=config, events=[event])
+        hook = agent.op(ADMIN, "RepoCreateHook", **REPO, type="gitea", config=config, events=[event])
         kinds = {"issues": "issue_", "pull_request": "pull_request_"}.get(event)
         found = hook["events"]
         assert event.removesuffix("_only") in found
@@ -276,9 +276,9 @@ def issue(agent: AgentSimulator, labels: dict[str, int]) -> dict[str, Any]:
         return len(agent.op(READ, "IssueListIssues", **REPO, state="all", limit=50)["items"])
 
     for bad, why in BAD_LABELS:
-        _refused(agent, count, why, "CreateIssue", **new, labels=bad)
-    _refused(agent, count, "has no milestone 99999", "CreateIssue", **new, milestone_id=99999)
-    created = agent.op(WRITE, "CreateIssue", **new, labels=["bug", "org"])
+        _refused(agent, count, why, "IssueCreateIssue", **new, labels=bad)
+    _refused(agent, count, "has no milestone 99999", "IssueCreateIssue", **new, milestone=99999)
+    created = agent.op(WRITE, "IssueCreateIssue", **new, labels=["bug", "org"])
     return REPO | {"index": created["number"]}
 
 
@@ -320,16 +320,16 @@ def test_the_milestone_of_a_pull_request(agent: AgentSimulator, pull: Any) -> No
         return found and found["id"]
 
     agent.op(WRITE, "RepoEditPullRequest", **pull, milestone=milestone)
-    _refused(agent, state, "EditIssue with milestone = 0", "RepoEditPullRequest", **pull, milestone=0)
+    _refused(agent, state, "IssueEditIssue with milestone = 0", "RepoEditPullRequest", **pull, milestone=0)
     assert state() == milestone
-    agent.op(WRITE, "EditIssue", **pull, milestone=0)
+    agent.op(WRITE, "IssueEditIssue", **pull, milestone=0)
     assert state() is None
 
 
 def test_filters_of_issues(agent: AgentSimulator, labels: dict[str, int]) -> None:
     milestone = agent.op(WRITE, "IssueCreateMilestone", **REPO, title="filter")["id"]
-    for title, own, of in [("f1", ["bug", "doc"], milestone), ("f2", ["bug"], None), ("f3", ["org"], None)]:
-        agent.op(WRITE, "CreateIssue", **REPO, title=title, body=BRIEF, labels=own, milestone_id=of)
+    for title, own, of in [("f1", ["bug", "doc"], {"milestone": milestone}), ("f2", ["bug"], {}), ("f3", ["org"], {})]:
+        agent.op(WRITE, "IssueCreateIssue", **REPO, title=title, body=BRIEF, labels=own, **of)
 
     def titles(operation: str, **filters: Any) -> set[str]:
         found = agent.op(READ, operation, owner=ORG, type="issues", limit=50, **filters)["items"]

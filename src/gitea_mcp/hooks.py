@@ -1,17 +1,25 @@
-"""Manual code of the generated operations: checks before the request, changes to the result.
+"""Manual code of the generated operations: checks before the request, its login, changes to the result.
 
 Encodings are data, see codegen/amendments.toml.
 """
 
 import functools
 from collections.abc import Callable
+from importlib.metadata import version
 from typing import Any
 
 from mcp_plinth import ToolError
 
 from .config import allow_public
 from .core import get_client
-from .lookups import filters_exist, fork_is_private, label_ids, settings_have_effect
+from .logs import asked_lines, compile_filter, unpack
+from .lookups import (
+    filters_exist,
+    fork_is_private,
+    label_ids,
+    milestone_exists,
+    settings_have_effect,
+)
 from .prepare import (
     files_answer,
     slim_comments,
@@ -31,9 +39,11 @@ from .wire import save_file
 Values = dict[str, Any]
 Before = Callable[[Values], None]
 After = Callable[[Any, Values], Any]
+Login = Callable[[Values], tuple[str, str]]
 
 BEFORE: dict[str, list[Before]] = {}
 AFTER: dict[str, list[After]] = {}
+LOGIN: dict[str, Login] = {}
 
 
 def before(*operations: str) -> Callable[[Before], Before]:
@@ -58,6 +68,16 @@ def after(*operations: str) -> Callable[[After], After]:
     return register
 
 
+def login(*operations: str) -> Callable[[Login], Login]:
+    """Call the function with the inputs; it returns the user and the password to send instead of the token."""
+
+    def register(fn: Login) -> Login:
+        LOGIN.update(dict.fromkeys(operations, fn))
+        return fn
+
+    return register
+
+
 def _brief(slim: Callable[[Any], Any], *operations: str) -> None:
     """The short view of the result, unless the caller passes brief=false."""
     after(*operations)(lambda result, values: slim(result) if values["brief"] else result)
@@ -73,12 +93,12 @@ def no_public_fork(values: Values) -> None:
         fork_is_private(values["owner"], values["repo"])
 
 
-@before("RepoCreatePullRequest")
-def pull_request_has_a_brief(values: Values) -> None:
+@before("IssueCreateIssue", "RepoCreatePullRequest")
+def text_has_a_brief(values: Values) -> None:
     validate_brief(values.get("body"))
 
 
-@before("RepoEditPullRequest")
+@before("IssueEditIssue", "RepoEditPullRequest")
 def new_text_has_a_brief(values: Values) -> None:
     if "body" in values:
         validate_brief(values["body"])
@@ -116,10 +136,43 @@ def another_branch_is_overwritten(values: Values) -> None:
         )
 
 
-@before("IssueAddLabel", "IssueReplaceLabels", "RepoCreatePullRequest", "RepoEditPullRequest")
+@before("IssueAddLabel", "IssueCreateIssue", "IssueReplaceLabels", "RepoCreatePullRequest", "RepoEditPullRequest")
 def labels_exist(values: Values) -> None:
     if labels := values.get("labels"):
         values["labels"] = label_ids(values["owner"], values["repo"], labels)
+
+
+@before("IssueCreateIssue", "IssueEditIssue")
+def the_milestone_exists(values: Values) -> None:
+    if milestone := values.get("milestone"):
+        milestone_exists(values["owner"], values["repo"], milestone)
+
+
+@before(
+    "IssueCreateIssueBlocking",
+    "IssueCreateIssueDependencies",
+    "IssueRemoveIssueBlocking",
+    "IssueRemoveIssueDependencies",
+)
+def the_other_issue_is_in_the_same_repository(values: Values) -> None:
+    # Without them Gitea looks for a repository without a name.
+    values.setdefault("body_owner", values["owner"])
+    values.setdefault("body_repo", values["repo"])
+
+
+@before("DownloadActionsRunJobLogs", "GetWorkflowRunLogs")
+def the_filter_is_a_regex(values: Values) -> None:
+    if "filter" in values:
+        compile_filter(values["filter"])
+
+
+@login("UserCreateToken", "UserDeleteAccessToken", "UserGetTokens")
+def user_and_password(values: Values) -> tuple[str, str]:
+    """Gitea takes no token here, but it takes one in the place of the password."""
+    client = get_client()
+    if "username" not in values:
+        values["username"] = client.get("/user")["login"]
+    return values["username"], values.get("password", client.token)
 
 
 @before("IssueListIssues")
@@ -222,7 +275,23 @@ def sum_up_all_statuses(result: Any, values: Values) -> Any:
     return result | {"state": state, "total_count": len(result["statuses"])}
 
 
-after("RepoGetFileContentsPost")(files_answer)
+after("RepoGetFileContents", "RepoGetFileContentsPost")(files_answer)
+
+
+@after("DownloadActionsRunJobLogs")
+def log_of_a_job(result: Any, values: Values) -> Any:
+    return asked_lines(result, values)
+
+
+@after("GetWorkflowRunLogs")
+def logs_of_a_run(result: Any, values: Values) -> Any:
+    where = f"run {values['run']} of {values['owner']}/{values['repo']}"
+    return [{"file": name, "log": asked_lines(log, values)} for name, log in unpack(result, where)]
+
+
+@after("gitea_version")
+def both_versions(result: Any, values: Values) -> Any:
+    return {"mcp": version("gitea-mcp"), "service": result}
 
 
 @after("IssueDownloadIssueAttachment", "IssueDownloadIssueCommentAttachment", "RepoDownloadReleaseAttachment")

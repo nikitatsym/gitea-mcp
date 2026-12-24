@@ -1,4 +1,4 @@
-"""get_workflow_run_logs: the run's zip archive, unpacked into text per log file."""
+"""The logs of a run, a zip archive, and of a job, a file, as text."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 from conftest import Crash, agent_session, mock_client
 from mcp_plinth import ToolError
 
-from gitea_mcp import tools
+from gitea_mcp import logs
 
 LOGS_PATH = "/repos/me/proj/actions/runs/42/logs"
 MIB = 2**20
@@ -39,13 +39,13 @@ def _serve(archive: bytes) -> Handler:
 def _run_logs(handler: Handler, **params) -> list[dict[str, str]]:
     with agent_session(mock_client(handler)) as agent:
         return agent.op(
-            "gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run_id=42, **params
+            "gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run=42, **params
         )
 
 
 def _failure(handler: Handler, kind: type[Exception]) -> str:
     with agent_session(mock_client(handler)) as agent, pytest.raises(kind) as failure:
-        agent.text("gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run_id=42)
+        agent.text("gitea_read", "GetWorkflowRunLogs", owner="me", repo="proj", run=42)
     return str(failure.value)
 
 
@@ -99,13 +99,31 @@ def test_files_sharing_a_name_are_read_one_by_one():
     assert [entry["log"] for entry in _run_logs(server)] == ["JOB SEVEN", "JOB EIGHT"]
 
 
-def test_a_file_that_is_not_utf8_is_a_crash_naming_it():
-    server = _serve(_archive(("ci-build-101.log", b"prefix\xffsuffix\n")))
+# Gitea cuts a line at 64 KiB: here inside the two bytes of the last letter.
+CUT = ("x" + "\u0436" * 2**15).encode()[: 2**16] + b"\nnext\n"
 
-    error = _crash(server)
 
-    assert error.startswith("ValueError: run 42 of me/proj: log file 'ci-build-101.log': ")
-    assert "can't decode byte 0xff" in error
+def test_a_letter_that_gitea_has_cut_is_replaced_and_the_rest_is_kept():
+    whole = "x" + "\u0436" * (2**15 - 1) + "\ufffd\nnext"
+
+    [cut, other] = _run_logs(_serve(_archive(("a.log", CUT), ("b.log", "ok\n"))))
+
+    assert cut == {"file": "a.log", "log": whole}
+    assert other == {"file": "b.log", "log": "ok"}
+    with agent_session(mock_client(lambda request: httpx2.Response(200, content=CUT))) as agent:
+        assert agent.text("gitea_read", "DownloadActionsRunJobLogs", owner="me", repo="proj", job_id=7) == whole
+
+
+@pytest.mark.parametrize(
+    ("asked", "lines"),
+    [({}, range(50, 250)), ({"tail": 2}, [248, 249]), ({"tail": 0}, range(250)), ({"filter": "LINE 1.$"}, range(10, 20))],
+)
+def test_the_lines_of_a_job(asked, lines):
+    log = "".join(f"line {i}\n" for i in range(250))
+    with agent_session(mock_client(lambda request: httpx2.Response(200, text=log))) as agent:
+        text = agent.text("gitea_read", "DownloadActionsRunJobLogs", owner="me", repo="proj", job_id=7, **asked)
+
+    assert text.splitlines() == [f"line {i}" for i in lines]
 
 
 def test_a_corrupt_file_is_a_crash_naming_it():
@@ -130,26 +148,25 @@ def test_a_run_without_logs_reports_giteas_404():
     assert "logs not found" in error
 
 
-def test_an_archive_past_the_cap_is_refused_and_is_not_read_to_the_end(monkeypatch):
-    monkeypatch.setattr(tools, "_RUN_LOGS_MAX_BYTES", MIB)
+def test_an_archive_past_the_cap_is_refused_and_is_not_read_to_the_end():
     sent: list[int] = []
 
     def body() -> Iterator[bytes]:
-        for i in range(8):
+        for i in range(40):
             sent.append(i)
-            yield b"x" * (MIB // 4)
+            yield b"x" * MIB
 
     error = _refusal(lambda request: httpx2.Response(200, content=body()))
 
     assert error == (
-        "run 42 of me/proj: the log archive exceeds the 1 MiB cap; "
-        "read the jobs one by one with GetWorkflowJobLogs"
+        f"{LOGS_PATH}: the answer has more than {20 * MIB} bytes; "
+        "read the jobs one by one with DownloadActionsRunJobLogs"
     )
-    assert len(sent) < 8
+    assert len(sent) < 25
 
 
 def test_unpacked_logs_past_the_cap_together_are_refused(monkeypatch):
-    monkeypatch.setattr(tools, "_RUN_LOGS_MAX_BYTES", MIB)
+    monkeypatch.setattr(logs, "_MAX_UNPACKED", MIB)
     # Each file stays under the cap; the two together do not.
     half = "a" * (MIB // 2 + 1)
     archive = _archive(
@@ -160,6 +177,6 @@ def test_unpacked_logs_past_the_cap_together_are_refused(monkeypatch):
     error = _refusal(_serve(archive))
 
     assert error == (
-        "run 42 of me/proj: the unpacked log text exceeds the 1 MiB cap; "
-        "read the jobs one by one with GetWorkflowJobLogs"
+        f"run 42 of me/proj: the unpacked logs have more than {MIB} bytes; "
+        "read the jobs one by one with DownloadActionsRunJobLogs"
     )

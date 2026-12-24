@@ -251,7 +251,7 @@ def test_editing_a_repository_leaves_the_other_settings(agent: AgentSimulator) -
 
 @pytest.mark.usefixtures("repo")
 def test_a_deadline_is_set_by_write_and_deleted_by_delete_only(agent: AgentSimulator) -> None:
-    index = agent.op("gitea_write", "CreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
+    index = agent.op("gitea_write", "IssueCreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
     issue = TARGET | {"index": index}
 
     due = "2031-05-06T00:00:00Z"
@@ -283,7 +283,7 @@ def test_issues_come_in_pages(agent: AgentSimulator) -> None:
     label = agent.op("gitea_write", "IssueCreateLabel", **TARGET, name="paged", color="#00ff00")
     created = [
         agent.op(
-            "gitea_write", "CreateIssue", **TARGET, title=f"p{i}", body="<brief>p</brief>", labels=[label["id"]]
+            "gitea_write", "IssueCreateIssue", **TARGET, title=f"p{i}", body="<brief>p</brief>", labels=[label["id"]]
         )["number"]
         for i in range(53)
     ]

@@ -32,6 +32,7 @@ GROUPS = frozenset(
         "gitea_delete",
         "gitea_admin_read",
         "gitea_admin_write",
+        "root",
     }
 )
 
@@ -61,7 +62,7 @@ _USED |= {"additionalProperties", "x-deprecated"}
 # These come from the amendments.
 _RULES = ("needed_if", "only_if", "not_with")
 _AMENDED = {"x-nullable", "x-encoding", "x-items", "x-keys", "x-empty", "x-name", "x-every_key"}
-_AMENDED |= {"x-unless_public", "x-max_bytes"} | {f"x-{key}" for key in _RULES}
+_AMENDED |= {"x-unless_public", "x-max_bytes", "x-default", "x-filled"} | {f"x-{key}" for key in _RULES}
 # Says nothing about the value; uniqueItems stands only on strings, where it means nothing.
 _IGNORED = {"name", "in", "required", "x-go-name", "x-go-package", "x-go-enum-desc", "example"}
 _IGNORED |= {"uniqueItems"}
@@ -76,10 +77,10 @@ _REFERENCE = {"$ref"} | _ABOUT
 _OBJECT = {"type", "properties", "required"} | _ABOUT
 
 _ROW_KEYS = {"group", "endpoint", "renamed", "doc", "closed", "fixed", "extra", "response"}
-_ROW_KEYS |= {"page_size", "end", "redirects", "whole", "amend"}
+_ROW_KEYS |= {"page_size", "end", "redirects", "whole", "amend", "also", "max_bytes", "too_large"}
 _AMENDMENT_KEYS = {"name", "type", "required", "nullable", "encoding", "items", "schema", "query"}
 _AMENDMENT_KEYS |= {"enum", "keys", "every_key", "empty", "max_bytes", "unless_public", *_RULES}
-_AMENDMENT_KEYS |= {"doc", "reason"}
+_AMENDMENT_KEYS |= {"default", "filled", "json", "doc", "reason"}
 
 # By the content types an endpoint declares; "either" leaves it to the answer's Content-Type.
 _RESPONSES = {
@@ -239,6 +240,8 @@ def amend(spec: dict[str, Any], amendments: dict[str, Any]) -> None:
                     continue
                 if key == "name" and (value == public_name(wire) or value != public_name(value)):
                     raise Refused(f"{where}: `name` changes nothing or is not a name")
+                if key == "default" and schema.get("default") == value:
+                    raise Refused(f"{where}: `default` changes nothing")
                 key = {"doc": "description", "type": "type"}.get(key, f"x-{key}")
                 if schema.get(key) == value:
                     raise Refused(f"{where}: `{key}` changes nothing")
@@ -294,6 +297,9 @@ class Generator:
                 raise Refused(f"{id_}: none of its operations is named {operation_name(id_)}")
             if operation_name(id_) in table and id_ in renamed:
                 raise Refused(f"{id_}: `renamed`, but {operation_name(id_)} is in the table too")
+        served = used | {row["also"] for row in table.values() if "also" in row}
+        if lost := sorted(self._endpoints.keys() - served):
+            raise Refused(f"no operation serves {lost}")
         return (
             {"models": dict(sorted(self._models.items())), "operations": contract},
             {"models": dict(sorted(self._model_bindings.items())), "operations": binding},
@@ -313,6 +319,8 @@ class Generator:
         endpoint = self._endpoints[self._endpoint_of(name, row)]
         if "amend" in row:
             endpoint = self._amended(endpoint, row["amend"])
+        if "also" in row:
+            self._check_also(name, endpoint, row["also"])
         inputs, body = self._inputs(name, endpoint)
         closed, fixed = dict(row.get("closed", {})), dict(row.get("fixed", {}))
         offered = {i["wire"] for i in inputs} - closed.keys() - fixed.keys()
@@ -344,7 +352,7 @@ class Generator:
             wires.append({"name": field["name"]} | target | entry["how"])
         if left := closed.keys() | fixed.keys():
             raise Refused(f"{name}: no such inputs to close or fix: {sorted(left)}")
-        _link_rules(name, fields, {t["wire"]: t["name"] for t in wires if "name" in t})
+        _link_rules(name, fields, {t.get("key", t["wire"]): t["name"] for t in wires if "name" in t})
         fields += [{"name": extra} | how for extra, how in row.get("extra", {}).items()]
         fields.sort(key=lambda field: not field.get("required"))
         _check_names(name, fields)
@@ -361,6 +369,10 @@ class Generator:
         binding |= paging
         if row.get("redirects"):
             binding["redirects"] = True
+        limit: dict[str, Any] = {key: row[key] for key in ("max_bytes", "too_large") if key in row}
+        if limit and (len(limit) != 2 or binding["response"] != "bytes"):
+            raise Refused(f"{name}: `max_bytes` and `too_large` go together, with `response` = \"bytes\"")
+        binding |= limit
         binding["inputs"] = wires
         contract = {"group": row["group"], "doc": doc, "inputs": fields}
         return contract | ({"closed": refused} if refused else {}), binding
@@ -373,6 +385,18 @@ class Generator:
             {own["operationId"]: changes},
         )
         return own
+
+    def _check_also(self, name: str, endpoint: dict[str, Any], other: str) -> None:
+        """The other endpoint has to be this one without the last segment of its path."""
+        path, _, last = endpoint["path"].rpartition("/")
+        short = self._endpoints.get(other, {})
+        if (short.get("method"), short.get("path")) != (endpoint["method"], path):
+            raise Refused(f"{name}: `also` names {other}, which is not {endpoint['method']} {path}")
+        rest = [p for p in endpoint["parameters"] if f"{{{p['name']}}}" != last]
+        if any(p.get("required") for p in endpoint["parameters"] if p not in rest):
+            raise Refused(f"{name}: `also`, but the last segment of the path is required")
+        if {(p["name"], p["in"]) for p in rest} != {(p["name"], p["in"]) for p in short.get("parameters", [])}:
+            raise Refused(f"{name}: `also` names {other}, which has other inputs")
 
     def _inputs(
         self, name: str, endpoint: dict[str, Any]
@@ -388,13 +412,17 @@ class Generator:
                 continue
             if place not in ("path", "query", "formData"):
                 raise Refused(f"{where}: unknown place {place!r}")
+            if "x-json" in parameter:
+                entries += self._inputs_in_text(name, parameter)
+                continue
             many = parameter.get("type") == "array"
             if many and (place, parameter.get("collectionFormat")) != ("query", "multi"):
                 raise Refused(f"{where}: unknown way to send a list")
             if parameter.get("x-nullable"):
                 raise Refused(f"{where}: a {place} input cannot carry null")
             required = bool(parameter.get("required"))
-            if place == "path" and not required and not endpoint["path"].endswith(f"/{{{wire}}}"):
+            can_miss = not required and "x-filled" not in parameter
+            if place == "path" and can_miss and not endpoint["path"].endswith(f"/{{{wire}}}"):
                 raise Refused(f"{where}: only the last segment of a path can be omitted")
             field, how = self._field(parameter, required, where, wire)
             if place == "path" and wire in ("owner", "repo"):
@@ -431,6 +459,18 @@ class Generator:
             entries.append(_entry(wire, "body", schema, field, how))
         return entries, "json"
 
+    def _inputs_in_text(self, name: str, parameter: dict[str, Any]) -> list[dict[str, Any]]:
+        """The fields of the JSON object that a query input carries as text."""
+        wire, definition = parameter["name"], self._definitions.get(parameter["x-json"], {})
+        if parameter["in"] != "query" or parameter.get("type") != "string" or "properties" not in definition:
+            raise Refused(f"{name}.{wire}: `json` needs a text in the query and a definition with fields")
+        entries = []
+        for key, schema in definition["properties"].items():
+            required = key in definition.get("required", [])
+            field, how = self._field(schema, required, f"{name}.{key}", key)
+            entries.append(_entry(key, "query", schema, field, how | {"wire": wire, "key": key}))
+        return entries
+
     def _resolve(self, schema: dict[str, Any]) -> dict[str, Any]:
         while "$ref" in schema:
             schema = self._definitions[schema["$ref"].rsplit("/", 1)[1]]
@@ -442,15 +482,22 @@ class Generator:
         name = schema.get("x-name") or public_name(wire)
         is_file = schema.get("type") == "file"
         field: dict[str, Any] = {"name": name, "type": "file" if is_file else self._type(schema, where)}
-        if required:
+        filled = schema.get("x-filled")
+        if required and not filled:
             field["required"] = True
         if schema.get("x-nullable"):
             field["nullable"] = True
         if "minimum" in schema:
             field["min"] = schema["minimum"]
         doc = [_text(schema.get("description", ""))]
-        if "default" in schema:
+        if "x-default" in schema:
+            field["default"] = schema["x-default"]
+            if required or filled or field["default"] not in _values(field["type"]):
+                raise Refused(f"{where}: `default` does not fit the input")
+        elif "default" in schema:
             doc.append(f"Default: {json.dumps(schema['default'])}")
+        if filled:
+            doc.append(f"Default: {filled}")
         if keys := schema.get("x-keys"):
             doc.append(f"The keys are {', '.join(keys)}")
         if advice := schema.get("x-every_key"):
@@ -522,6 +569,8 @@ class Generator:
             required = wire in definition.get("required", [])
             if schema.get("x-deprecated"):
                 raise Refused(f"{name}.{wire}: the spec deprecates a field, which cannot be closed")
+            if schema.keys() & {"x-default", "x-filled"}:
+                raise Refused(f"{name}.{wire}: `default` and `filled` do not work inside an object")
             field, how = self._field(schema, required, f"{name}.{wire}", wire)
             fields.append(field)
             wires.append({"name": field["name"], "wire": wire} | how)
@@ -583,7 +632,7 @@ class Generator:
     def _response(self, name: str, endpoint: dict[str, Any], decided: str | None) -> str:
         produces = endpoint.get("produces", ["application/json"])
         by_spec = _RESPONSES.get(tuple(sorted(produces)))
-        if decided not in (None, "json", "text", "file") or decided == by_spec is not None:
+        if decided not in (None, "json", "text", "file", "bytes") or decided == by_spec is not None:
             raise Refused(f"{name}: `response` is unknown or repeats the spec")
         if (response := decided or by_spec) is None:
             raise Refused(f"{name}: unknown response type {produces}; decide it in the table")

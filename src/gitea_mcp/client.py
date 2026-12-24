@@ -38,13 +38,6 @@ class Page:
     """False also if the list may have ended, but Gitea does not tell."""
 
 
-class ResponseTooLarge(Exception):
-    """A response body passed the size its caller allows; the rest was not read."""
-
-    def __init__(self, method: str, path: str, max_bytes: int):
-        super().__init__(f"Gitea API {method} {path}: the response passed {max_bytes} bytes")
-
-
 class GiteaClient:
     def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None):
         self.base_url = settings.gitea_url.rstrip("/")
@@ -190,45 +183,12 @@ class GiteaClient:
             if page.last or (end == "unknown" and empty == _EMPTY_PAGES):
                 return Page(result, page.answer, page.last)
 
-    def paginate(
-        self, path: str, params: Params | None = None, items: str | None = None, **kwargs: Any
-    ) -> list[Any]:
+    def paginate(self, path: str, params: Params | None = None, items: str | None = None) -> list[Any]:
         """The whole list, all its pages."""
-        return self.read_all(path, params, items, **kwargs).items
+        return self.read_all(path, params, items).items
 
-    def _json(self, method: str, path: str, **kwargs):
-        r = self.request(method, path, **kwargs)
-        return r.json() if r.content else None
-
-    def get(self, path: str, params: dict | None = None):
-        return self._json("GET", path, params=params)
-
-    def post(self, path: str, json=None, **kwargs):
-        return self._json("POST", path, json=json, **kwargs)
-
-    def put(self, path: str, json=None, **kwargs):
-        return self._json("PUT", path, json=json, **kwargs)
-
-    def patch(self, path: str, json=None, **kwargs):
-        return self._json("PATCH", path, json=json, **kwargs)
-
-    def delete(self, path: str, params: dict | None = None):
-        return self._json("DELETE", path, params=params)
+    def get(self, path: str) -> Any:
+        return self.request("GET", path).json()
 
     def get_text(self, path: str) -> str:
         return self.request("GET", path).text
-
-    def get_bytes_capped(self, path: str, *, max_bytes: int) -> bytes:
-        """Raw response body, read in chunks; ResponseTooLarge once it passes `max_bytes`."""
-        r = self.request("GET", path, stream=True)
-        chunks: list[bytes] = []
-        size = 0
-        try:
-            for chunk in r.iter_bytes():
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ResponseTooLarge("GET", path, max_bytes)
-                chunks.append(chunk)
-        finally:
-            r.close()
-        return b"".join(chunks)

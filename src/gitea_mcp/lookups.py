@@ -84,7 +84,7 @@ def filters_exist(owner: str, repo: str, labels: str | None, milestones: str | N
 
 def milestone_exists(owner: str, repo: str, milestone_id: int) -> None:
     refusal = ToolError(
-        f"milestone_id: {owner}/{repo} has no milestone {milestone_id}, and nothing was created. "
+        f"milestone: {owner}/{repo} has no milestone {milestone_id}, and nothing was changed. "
         "IssueGetMilestonesList with state = all shows the IDs"
     )
     try:

@@ -27,7 +27,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from .config import NOT_PUBLIC, allow_public
 from .core import get_client
-from .hooks import AFTER, BEFORE
+from .hooks import AFTER, BEFORE, LOGIN
 from .wire import Binding, Input, call
 from .wire import Field as WireField
 
@@ -218,7 +218,8 @@ class _Models:
 def _run(name: str, binding: Binding, /, **values: Any) -> Any:
     for check in BEFORE.get(name, ()):
         check(values)
-    answer = call(get_client(), binding, values)
+    login = LOGIN[name](values) if name in LOGIN else None
+    answer = call(get_client(), binding, values, login)
     result = answer.data
     for change in AFTER.get(name, ()):
         result = change(result, values)
@@ -245,13 +246,15 @@ def _binding(row: dict[str, Any], models: Mapping[str, tuple[WireField, ...]]) -
         fields=row.get("fields", False),
         end=row.get("end", "total"),
         redirects=row.get("redirects", False),
+        max_bytes=row.get("max_bytes"),
+        too_large=row.get("too_large", ""),
     )
 
 
 def build(
     contract: dict[str, Any], bindings: dict[str, Any], groups: Mapping[str, Group]
 ) -> list[Operation]:
-    if lost := (BEFORE.keys() | AFTER.keys()) - contract["operations"].keys():
+    if lost := (BEFORE.keys() | AFTER.keys() | LOGIN.keys()) - contract["operations"].keys():
         raise RuntimeError(f"hooks of unknown operations: {sorted(lost)}")
     models = _Models(contract["models"])
     wire_models = {

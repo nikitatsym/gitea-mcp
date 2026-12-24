@@ -340,7 +340,7 @@ def _drop_repo(agent: AgentSimulator, name: str) -> None:
 def alpha_token(agent: AgentSimulator) -> Iterator[str]:
     """Create the second user (plus the search control user) and mint a token.
 
-    CreateUserAccessToken authenticates over HTTP Basic as the target user, so
+    UserCreateToken authenticates over HTTP Basic as the target user, so
     the fresh account's own password is what unlocks it.
     """
     for username, email in ((ALPHA, ALPHA_EMAIL), (BETA, BETA_EMAIL)):
@@ -353,7 +353,7 @@ def alpha_token(agent: AgentSimulator) -> Iterator[str]:
             must_change_password=False,
         )
     token = agent.op(
-        "gitea_admin_write", "CreateUserAccessToken",
+        "gitea_admin_write", "UserCreateToken",
         name=f"{PREFIX}-token",
         scopes=["all"],
         username=ALPHA,

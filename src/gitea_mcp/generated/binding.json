@@ -140,6 +140,21 @@
     {"name": "repo", "in": "path", "wire": "repo"}
    ]
   },
+  "AdminCreateHook": {
+   "method": "POST",
+   "path": "/admin/hooks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "active", "in": "body", "wire": "active"},
+    {"name": "authorization_header", "in": "body", "wire": "authorization_header"},
+    {"name": "branch_filter", "in": "body", "wire": "branch_filter"},
+    {"name": "config", "in": "body", "wire": "config"},
+    {"name": "events", "in": "body", "wire": "events"},
+    {"name": "name", "in": "body", "wire": "name"},
+    {"name": "type", "in": "body", "wire": "type"}
+   ]
+  },
   "AdminCreateOrg": {
    "method": "POST",
    "path": "/admin/users/{username}/orgs",
@@ -725,6 +740,16 @@
     {"name": "variablename", "in": "path", "wire": "variablename"}
    ]
   },
+  "DownloadActionsRunJobLogs": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/actions/jobs/{job_id}/logs",
+   "response": "bytes",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "job_id", "in": "path", "wire": "job_id"}
+   ]
+  },
   "DownloadArtifact": {
    "method": "GET",
    "path": "/repos/{owner}/{repo}/actions/artifacts/{artifact_id}/zip",
@@ -1180,6 +1205,18 @@
     {"name": "attempt", "in": "path", "wire": "attempt"}
    ]
   },
+  "GetWorkflowRunLogs": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/actions/runs/{run}/logs",
+   "response": "bytes",
+   "max_bytes": 20971520,
+   "too_large": "read the jobs one by one with DownloadActionsRunJobLogs",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "run", "in": "path", "wire": "run"}
+   ]
+  },
   "GetWorkflowRuns": {
    "method": "GET",
    "path": "/repos/{owner}/{repo}/actions/runs",
@@ -1291,6 +1328,25 @@
     {"name": "body", "in": "body", "wire": "body"}
    ]
   },
+  "IssueCreateIssue": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/issues",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "assignees", "in": "body", "wire": "assignees"},
+    {"name": "body", "in": "body", "wire": "body"},
+    {"name": "closed", "in": "body", "wire": "closed"},
+    {"name": "due_date", "in": "body", "wire": "due_date"},
+    {"name": "labels", "in": "body", "wire": "labels"},
+    {"name": "milestone", "in": "body", "wire": "milestone"},
+    {"name": "projects", "in": "body", "wire": "projects"},
+    {"name": "ref", "in": "body", "wire": "ref"},
+    {"name": "title", "in": "body", "wire": "title"}
+   ]
+  },
   "IssueCreateIssueAttachment": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/issues/{index}/assets",
@@ -1304,6 +1360,20 @@
     {"name": "attachment", "in": "form", "wire": "attachment"}
    ]
   },
+  "IssueCreateIssueBlocking": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/issues/{index}/blocks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "body_index", "in": "body", "wire": "index"},
+    {"name": "body_owner", "in": "body", "wire": "owner"},
+    {"name": "body_repo", "in": "body", "wire": "repo"}
+   ]
+  },
   "IssueCreateIssueCommentAttachment": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/issues/comments/{id}/assets",
@@ -1315,6 +1385,20 @@
     {"name": "id", "in": "path", "wire": "id"},
     {"name": "name", "in": "query", "wire": "name"},
     {"name": "attachment", "in": "form", "wire": "attachment"}
+   ]
+  },
+  "IssueCreateIssueDependencies": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/issues/{index}/dependencies",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "body_index", "in": "body", "wire": "index"},
+    {"name": "body_owner", "in": "body", "wire": "owner"},
+    {"name": "body_repo", "in": "body", "wire": "repo"}
    ]
   },
   "IssueCreateLabel": {
@@ -1532,6 +1616,27 @@
     {"name": "index", "in": "path", "wire": "index"},
     {"name": "id", "in": "path", "wire": "id"},
     {"name": "body", "in": "body", "wire": "body"}
+   ]
+  },
+  "IssueEditIssue": {
+   "method": "PATCH",
+   "path": "/repos/{owner}/{repo}/issues/{index}",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "assignees", "in": "body", "wire": "assignees"},
+    {"name": "body", "in": "body", "wire": "body"},
+    {"name": "content_version", "in": "body", "wire": "content_version"},
+    {"name": "due_date", "in": "body", "wire": "due_date"},
+    {"name": "milestone", "in": "body", "wire": "milestone"},
+    {"name": "projects", "in": "body", "wire": "projects"},
+    {"name": "ref", "in": "body", "wire": "ref"},
+    {"name": "state", "in": "body", "wire": "state"},
+    {"name": "title", "in": "body", "wire": "title"},
+    {"name": "unset_due_date", "in": "body", "wire": "unset_due_date"}
    ]
   },
   "IssueEditIssueAttachment": {
@@ -1878,6 +1983,34 @@
     {"name": "repo", "in": "path", "wire": "repo"},
     {"name": "index", "in": "path", "wire": "index"},
     {"name": "assignees", "in": "body", "wire": "assignees"}
+   ]
+  },
+  "IssueRemoveIssueBlocking": {
+   "method": "DELETE",
+   "path": "/repos/{owner}/{repo}/issues/{index}/blocks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "body_index", "in": "body", "wire": "index"},
+    {"name": "body_owner", "in": "body", "wire": "owner"},
+    {"name": "body_repo", "in": "body", "wire": "repo"}
+   ]
+  },
+  "IssueRemoveIssueDependencies": {
+   "method": "DELETE",
+   "path": "/repos/{owner}/{repo}/issues/{index}/dependencies",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "index", "in": "path", "wire": "index"},
+    {"name": "body_index", "in": "body", "wire": "index"},
+    {"name": "body_owner", "in": "body", "wire": "owner"},
+    {"name": "body_repo", "in": "body", "wire": "repo"}
    ]
   },
   "IssueRemoveLabel": {
@@ -2310,6 +2443,22 @@
     {"name": "username", "in": "body", "wire": "username"},
     {"name": "visibility", "in": "body", "wire": "visibility"},
     {"name": "website", "in": "body", "wire": "website"}
+   ]
+  },
+  "OrgCreateHook": {
+   "method": "POST",
+   "path": "/orgs/{org}/hooks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "org", "in": "path", "wire": "org"},
+    {"name": "active", "in": "body", "wire": "active"},
+    {"name": "authorization_header", "in": "body", "wire": "authorization_header"},
+    {"name": "branch_filter", "in": "body", "wire": "branch_filter"},
+    {"name": "config", "in": "body", "wire": "config"},
+    {"name": "events", "in": "body", "wire": "events"},
+    {"name": "name", "in": "body", "wire": "name"},
+    {"name": "type", "in": "body", "wire": "type"}
    ]
   },
   "OrgCreateLabel": {
@@ -3241,6 +3390,18 @@
     {"name": "unprotected_file_patterns", "in": "body", "wire": "unprotected_file_patterns"}
    ]
   },
+  "RepoCreateDeployToken": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/keys/tokens",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "read_only", "in": "body", "wire": "read_only"},
+    {"name": "title", "in": "body", "wire": "title"}
+   ]
+  },
   "RepoCreateFile": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/contents/{filepath}",
@@ -3258,6 +3419,36 @@
     {"name": "message", "in": "body", "wire": "message"},
     {"name": "new_branch", "in": "body", "wire": "new_branch"},
     {"name": "signoff", "in": "body", "wire": "signoff"}
+   ]
+  },
+  "RepoCreateHook": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/hooks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "active", "in": "body", "wire": "active"},
+    {"name": "authorization_header", "in": "body", "wire": "authorization_header"},
+    {"name": "branch_filter", "in": "body", "wire": "branch_filter"},
+    {"name": "config", "in": "body", "wire": "config"},
+    {"name": "events", "in": "body", "wire": "events"},
+    {"name": "name", "in": "body", "wire": "name"},
+    {"name": "type", "in": "body", "wire": "type"}
+   ]
+  },
+  "RepoCreateKey": {
+   "method": "POST",
+   "path": "/repos/{owner}/{repo}/keys",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "key", "in": "body", "wire": "key"},
+    {"name": "read_only", "in": "body", "wire": "read_only"},
+    {"name": "title", "in": "body", "wire": "title"}
    ]
   },
   "RepoCreateProject": {
@@ -4149,6 +4340,17 @@
     {"name": "ref", "in": "query", "wire": "ref"}
    ]
   },
+  "RepoGetFileContents": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/file-contents",
+   "response": "list",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "ref", "in": "query", "wire": "ref"},
+    {"name": "files", "in": "query", "wire": "body", "key": "files"}
+   ]
+  },
   "RepoGetFileContentsPost": {
    "method": "POST",
    "path": "/repos/{owner}/{repo}/file-contents",
@@ -4561,6 +4763,16 @@
    "inputs": [
     {"name": "owner", "in": "path", "wire": "owner"},
     {"name": "repo", "in": "path", "wire": "repo"}
+   ]
+  },
+  "RepoListGitRefs": {
+   "method": "GET",
+   "path": "/repos/{owner}/{repo}/git/refs/{ref}",
+   "response": "list",
+   "inputs": [
+    {"name": "owner", "in": "path", "wire": "owner"},
+    {"name": "repo", "in": "path", "wire": "repo"},
+    {"name": "ref", "in": "path", "wire": "ref"}
    ]
   },
   "RepoListHooks": {
@@ -5433,6 +5645,21 @@
     {"name": "username", "in": "path", "wire": "username"}
    ]
   },
+  "UserCreateHook": {
+   "method": "POST",
+   "path": "/user/hooks",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "active", "in": "body", "wire": "active"},
+    {"name": "authorization_header", "in": "body", "wire": "authorization_header"},
+    {"name": "branch_filter", "in": "body", "wire": "branch_filter"},
+    {"name": "config", "in": "body", "wire": "config"},
+    {"name": "events", "in": "body", "wire": "events"},
+    {"name": "name", "in": "body", "wire": "name"},
+    {"name": "type", "in": "body", "wire": "type"}
+   ]
+  },
   "UserCreateOAuth2Application": {
    "method": "POST",
    "path": "/user/applications/oauth2",
@@ -5450,6 +5677,17 @@
    "path": "/user/actions/runners/registration-token",
    "response": "json",
    "inputs": []
+  },
+  "UserCreateToken": {
+   "method": "POST",
+   "path": "/users/{username}/tokens",
+   "response": "json",
+   "body": "json",
+   "inputs": [
+    {"name": "username", "in": "path", "wire": "username"},
+    {"name": "name", "in": "body", "wire": "name"},
+    {"name": "scopes", "in": "body", "wire": "scopes"}
+   ]
   },
   "UserCurrentAddIssueToProjectColumn": {
    "method": "POST",
@@ -5834,6 +6072,15 @@
     {"name": "before", "in": "query", "wire": "before"}
    ]
   },
+  "UserDeleteAccessToken": {
+   "method": "DELETE",
+   "path": "/users/{username}/tokens/{token}",
+   "response": "json",
+   "inputs": [
+    {"name": "username", "in": "path", "wire": "username"},
+    {"name": "token", "in": "path", "wire": "token"}
+   ]
+  },
   "UserDeleteAvatar": {
    "method": "DELETE",
    "path": "/user/avatar",
@@ -5926,6 +6173,15 @@
    "inputs": [
     {"name": "page", "in": "query", "wire": "page"},
     {"name": "limit", "in": "query", "wire": "limit"}
+   ]
+  },
+  "UserGetTokens": {
+   "method": "GET",
+   "path": "/users/{username}/tokens",
+   "response": "list",
+   "pages": "all",
+   "inputs": [
+    {"name": "username", "in": "path", "wire": "username"}
    ]
   },
   "UserListActivityFeeds": {
@@ -6140,6 +6396,12 @@
     {"name": "key_id", "in": "body", "wire": "key_id"},
     {"name": "armored_signature", "in": "body", "wire": "armored_signature"}
    ]
+  },
+  "gitea_version": {
+   "method": "GET",
+   "path": "/version",
+   "response": "json",
+   "inputs": []
   }
  }
 }

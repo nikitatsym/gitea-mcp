@@ -1,7 +1,4 @@
-"""Shared response formatting and validation helpers.
-
-See build_payload for request payload omission.
-"""
+"""Shared response formatting and validation helpers."""
 
 import os
 import re
@@ -39,16 +36,6 @@ def validate_brief(body: str | None) -> None:
         )
 
 
-def unwrap_response(data):
-    """Unwrap Gitea search results and represent empty responses as success."""
-    if data is None:
-        return {"status": "ok"}
-    # Gitea search endpoints wrap results in {"ok": true, "data": [...]}
-    if isinstance(data, dict) and "ok" in data and "data" in data:
-        data = data["data"]
-    return data
-
-
 def files_answer(found: list, values: dict) -> dict:
     """What Gitea has read of `values["files"]`, and the params to get the rest.
 
@@ -57,36 +44,6 @@ def files_answer(found: list, values: dict) -> dict:
     """
     rest = values.get("files", [])[len(found):]
     return {"items": found} | ({"next": values | {"files": rest}} if rest else {})
-
-
-def build_payload(
-    local_vars: dict,
-    exclude=(),
-    rename: dict | None = None,
-) -> dict:
-    """Build a JSON body or query-params dict from function locals.
-
-    Drops keys whose value is `None`, plus any key listed in `exclude`: an
-    optional parameter left at its `None` default stays off the wire.
-    The optional `rename` map translates Python parameter names to API field
-    names (e.g. `{"status_types": "status-types"}`). Use as:
-
-        body = build_payload(locals(), exclude=("owner", "repo"))
-        params = build_payload(locals(), exclude=("brief",),
-                               rename={"status_types": "status-types"})
-
-    Adding a new optional parameter forwards it automatically through
-    build_payload(locals()), subject to the exclusion and omission rules;
-    there is no `if x is not None` to forget.
-    """
-    excl = set(exclude)
-    rmap = rename or {}
-    out: dict = {}
-    for k, v in local_vars.items():
-        if k in excl or v is None:
-            continue
-        out[rmap.get(k, k)] = v
-    return out
 
 
 # ── Slim functions ───────────────────────────────────────────────────────────

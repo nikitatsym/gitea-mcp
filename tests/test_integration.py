@@ -86,8 +86,9 @@ class TestAgentWorkflow:
 
     def test_01_version(self, agent):
         """Agent checks Gitea version."""
-        result = agent.tool("gitea_version")
-        assert "service" in result
+        result = agent.op("root", "gitea_version")
+        assert result["service"]["version"].startswith("28.")
+        assert result["mcp"]
 
     def test_02_current_user(self, agent):
         """Agent verifies its identity."""
@@ -342,13 +343,13 @@ jobs:
 
     def test_50_create_issue(self, agent):
         """Agent creates an issue with labels and milestone."""
-        result = agent.op("gitea_write", "CreateIssue",
+        result = agent.op("gitea_write", "IssueCreateIssue",
             owner=self.owner,
             repo=self.repo_name,
             title="Fix the bug in hello.py",
             body="<brief>Fix greeting message in hello.py</brief>\nThe greeting message needs to be updated.\n\n- [ ] Update message\n- [ ] Add tests",
             labels=[TestAgentWorkflow.label_id],
-            milestone_id=TestAgentWorkflow.milestone_id,
+            milestone=TestAgentWorkflow.milestone_id,
         )
         TestAgentWorkflow.issue_index = result["number"]
         assert result["title"] == "Fix the bug in hello.py"
@@ -364,7 +365,7 @@ jobs:
 
     def test_52_edit_issue(self, agent):
         """Agent updates the issue."""
-        result = agent.op("gitea_write", "EditIssue",
+        result = agent.op("gitea_write", "IssueEditIssue",
             owner=self.owner,
             repo=self.repo_name,
             index=self.issue_index,
@@ -464,7 +465,7 @@ jobs:
     def test_60_issue_dependencies(self, agent):
         """Agent creates a second issue, sets and clears a dependency."""
         # Create a second issue
-        result = agent.op("gitea_write", "CreateIssue",
+        result = agent.op("gitea_write", "IssueCreateIssue",
             owner=self.owner,
             repo=self.repo_name,
             title="Prerequisite task",
@@ -474,7 +475,7 @@ jobs:
 
         dep = {
             "owner": self.owner, "repo": self.repo_name,
-            "index": self.issue_index, "depends_on_id": self.second_issue_index,
+            "index": self.issue_index, "body_index": self.second_issue_index,
         }
 
         def listed():
@@ -482,12 +483,12 @@ jobs:
                 owner=self.owner, repo=self.repo_name, index=self.issue_index,
             )
 
-        agent.op("gitea_write", "AddIssueDependency", **dep)
+        agent.op("gitea_write", "IssueCreateIssueDependencies", **dep)
         assert [d["number"] for d in listed()] == [self.second_issue_index]
 
         # Remove it again: an open dependency would block closing the issue
         # later in the workflow (Gitea returns 412 on close).
-        agent.op("gitea_delete", "RemoveIssueDependency", **dep)
+        agent.op("gitea_delete", "IssueRemoveIssueDependencies", **dep)
         assert listed() == []
 
     def test_61_pin_lock_issue(self, agent):
@@ -543,7 +544,7 @@ jobs:
 
     def test_63_list_issues_milestone_filter(self, agent):
         """Agent filters issues by milestone: issues without it must drop out."""
-        created = agent.op("gitea_write", "CreateIssue",
+        created = agent.op("gitea_write", "IssueCreateIssue",
             owner=self.owner,
             repo=self.repo_name,
             title="Filter control task",
@@ -554,7 +555,7 @@ jobs:
 
     def test_64_list_issues_assignee_filter(self, agent):
         """Agent filters issues by assignee: unassigned issues must drop out."""
-        agent.op("gitea_write", "EditIssue",
+        agent.op("gitea_write", "IssueEditIssue",
             owner=self.owner,
             repo=self.repo_name,
             index=self.issue_index,
@@ -768,10 +769,10 @@ jobs:
 
     def test_95_create_webhook(self, agent):
         """Agent creates a webhook."""
-        result = agent.op("gitea_admin_write", "CreateRepoWebhook",
+        result = agent.op("gitea_admin_write", "RepoCreateHook",
             owner=self.owner,
             repo=self.repo_name,
-            config={"url": "https://httpbin.org/post", "content_type": "json"},
+            type="gitea",            config={"url": "https://httpbin.org/post", "content_type": "json"},
             events=["push", "pull_request"],
         )
         TestAgentWorkflow.webhook_id = result["id"]
@@ -1171,9 +1172,9 @@ jobs:
 
     def test_167_org_webhooks(self, agent):
         """Agent manages org webhooks."""
-        result = agent.op("gitea_admin_write", "CreateOrgWebhook",
+        result = agent.op("gitea_admin_write", "OrgCreateHook",
             org=self.org_name,
-            config={"url": "https://httpbin.org/post", "content_type": "json"},
+            type="gitea",            config={"url": "https://httpbin.org/post", "content_type": "json"},
             events=["push"],
         )
         hook_id = result["id"]
@@ -1333,7 +1334,7 @@ jobs:
 
     def test_181_repo_refs(self, agent):
         """Agent lists git refs."""
-        result = agent.op("gitea_read", "ListRepoRefs",
+        result = agent.op("gitea_read", "RepoListGitRefs",
             owner=self.owner, repo=self.repo_name,
         )
         assert "refs/heads/main" in [r["ref"] for r in result]
@@ -1390,7 +1391,7 @@ jobs:
 
     def test_190_close_issue(self, agent):
         """Agent closes the issue."""
-        result = agent.op("gitea_write", "EditIssue",
+        result = agent.op("gitea_write", "IssueEditIssue",
             owner=self.owner,
             repo=self.repo_name,
             index=self.issue_index,
@@ -1921,9 +1922,9 @@ jobs:
 
     def test_260_edit_repo_webhook(self, agent):
         """Agent edits a repo webhook."""
-        hook = agent.op("gitea_admin_write", "CreateRepoWebhook",
+        hook = agent.op("gitea_admin_write", "RepoCreateHook",
             owner=self.owner, repo=self.repo_name,
-            config={"url": "https://httpbin.org/post", "content_type": "json"},
+            type="gitea",            config={"url": "https://httpbin.org/post", "content_type": "json"},
             events=["push"],
         )
         hook_id = hook["id"]
@@ -1950,9 +1951,9 @@ jobs:
 
     def test_261_edit_org_webhook(self, agent):
         """Agent edits an org webhook."""
-        hook = agent.op("gitea_admin_write", "CreateOrgWebhook",
+        hook = agent.op("gitea_admin_write", "OrgCreateHook",
             org=self.org_name,
-            config={"url": "https://httpbin.org/post", "content_type": "json"},
+            type="gitea",            config={"url": "https://httpbin.org/post", "content_type": "json"},
             events=["push"],
         )
         hook_id = hook["id"]
@@ -1972,7 +1973,7 @@ jobs:
         """Agent manages deploy keys."""
         pub_key = ssh_pubkey
 
-        result = agent.op("gitea_admin_write", "CreateDeployKey",
+        result = agent.op("gitea_admin_write", "RepoCreateKey",
             owner=self.owner, repo=self.repo_name,
             title="test-deploy-key",
             key=pub_key,
@@ -2467,7 +2468,7 @@ jobs:
     def test_372_deploy_token_lifecycle(self, agent):
         """Agent creates scoped credentials, reads only metadata back, and revokes them."""
         for read_only in (True, False):
-            token = agent.op("gitea_admin_write", "CreateDeployToken",
+            token = agent.op("gitea_admin_write", "RepoCreateDeployToken",
                 owner=self.owner, repo=self.repo_name,
                 title=f"integration-token-{read_only}", read_only=read_only,
             )
@@ -2517,12 +2518,12 @@ jobs:
 
         # Logs only exist once a runner picks the job up; none is registered.
         with gitea_error(404):
-            agent.text("gitea_read", "GetWorkflowJobLogs",
+            agent.text("gitea_read", "DownloadActionsRunJobLogs",
                 owner=self.owner, repo=self.repo_name, job_id=job_id,
             )
         with gitea_error(404):
             agent.op("gitea_read", "GetWorkflowRunLogs",
-                owner=self.owner, repo=self.repo_name, run_id=run_id,
+                owner=self.owner, repo=self.repo_name, run=run_id,
             )
 
     def _dispatch_and_wait(self, agent) -> dict:
@@ -2685,7 +2686,7 @@ jobs:
         agent.op("gitea_write", f"{prefix}SetDefaultProjectColumn", **params, column_id=done)
         assert [c["id"] for c in agent.op("gitea_read", f"{prefix}ListProjectColumns", **params) if c["default"]] == [done]
 
-        issue = agent.op("gitea_write", "CreateIssue", owner=owner, repo=repo,
+        issue = agent.op("gitea_write", "IssueCreateIssue", owner=owner, repo=repo,
             title=f"{scope} board issue", body="<brief>Project placement fixture</brief>",
         )
         issue_id = agent.op("gitea_read", "IssueGetIssue", owner=owner, repo=repo, index=issue["number"])["id"]
@@ -2695,7 +2696,7 @@ jobs:
         assert agent.op("gitea_read", f"{prefix}GetProject", **params)["num_issues"] == 1
         foreign_owner = self.owner if scope == "org" else self.org_name
         foreign_repo = self.repo_name if scope == "org" else "org-test-repo"
-        foreign_issue = agent.op("gitea_write", "CreateIssue", owner=foreign_owner, repo=foreign_repo,
+        foreign_issue = agent.op("gitea_write", "IssueCreateIssue", owner=foreign_owner, repo=foreign_repo,
             title=f"Outside the {scope} project scope",
             body="<brief>Foreign project scope fixture</brief>",
         )

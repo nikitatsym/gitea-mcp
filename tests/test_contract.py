@@ -5,27 +5,29 @@ It compares the spec with what an MCP session answers to `schema`, not with the 
 
 from __future__ import annotations
 
-import textwrap
-import warnings
+import json
+import re
 from collections import Counter
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from conftest import AgentSimulator
+from mcp_plinth import ROOT
 from mcp_plinth.files import file_schema
 from mcp_plinth.operation import shown_schema
 from spec import (
     ENDPOINTS,
+    SPEC,
     TABLE,
     Input,
     endpoint_of,
+    endpoints_of,
     fields_of,
     inputs_of,
     open_inputs,
     resolve,
 )
-from test_swagger_conformance import endpoints_reached
 
 from gitea_mcp import config
 from gitea_mcp.core import groups
@@ -51,6 +53,9 @@ def _object(
             problems.append(f"{where}.{name}: required should be {required}")
         if shown.get("const") != limit.get("is"):
             problems.append(f"{where}.{name}: const should be {limit.get('is')}")
+        # Those of a list in pages are the server's own, see test_lists.py.
+        if shown.get("default") != field.default and name not in ("page", "limit", "per_page"):
+            problems.append(f"{where}.{name}: default should be {field.default}")
         null = {"type": "null"}
         if (null in shown.get("anyOf", ())) != field.nullable:
             problems.append(f"{where}.{name}: nullable should be {field.nullable}")
@@ -71,6 +76,7 @@ def _to_tell(field: Input) -> Iterator[str]:
     yield f"At most {field.max_bytes} bytes" if field.max_bytes else ""
     yield from field.schema.get("propertyNames", {}).get("enum", ())
     yield from field.not_with
+    yield f"Default: {field.filled}" if field.filled else ""
     for conditions in (field.needed_if, field.only_if):
         for other, values in conditions.items():
             yield f"{other} is {'given' if values == 'given' else ''}"
@@ -124,7 +130,7 @@ def test_an_operation_offers_every_input_of_its_endpoint(
     deprecated = [i.wire for i in open_inputs(operation) if i.deprecated]
     assert not deprecated, f"Gitea deprecates {deprecated}: close them, naming what to use"
 
-    schema = offline.op(row["group"], "schema", op=operation)
+    schema = offline.schema(row["group"], operation)
     for extra in row.get("extra", {}):
         del schema["properties"][extra]
     problems = _object(operation, schema, open_inputs(operation), schema.get("$defs"))
@@ -136,7 +142,7 @@ def test_with_allow_public_the_schemas_leave_the_choice(monkeypatch) -> None:
     monkeypatch.setattr(config, "_allow_public", True)
     limited = {name for name in TABLE if any(i.unless_public for i in open_inputs(name))}
     problems = []
-    for operation in load(groups):
+    for operation in load(groups | {ROOT.name: ROOT}):
         if operation.name in limited:
             schema = shown_schema(operation.params)
             fields = open_inputs(operation.name)
@@ -156,17 +162,31 @@ def test_names_differ_by_more_than_their_case() -> None:
     assert [name for name, count in names.items() if count > 1] == []
 
 
-def test_every_endpoint_has_an_operation() -> None:
-    converted = {endpoint_of(operation).id for operation in TABLE}
-    pending = sorted(ENDPOINTS.keys() - converted)
-    by_hand = endpoints_reached()
-    lost = [id_ for id_ in pending if (ENDPOINTS[id_].path, ENDPOINTS[id_].method) not in by_hand]
+def test_every_endpoint_has_an_operation_and_only_the_waits_have_no_endpoint() -> None:
+    served = {endpoint.id for operation in TABLE for endpoint in endpoints_of(operation)}
 
-    assert not lost, f"no operation reaches these endpoints: {lost}"
-    if pending:
-        names = textwrap.fill(", ".join(pending), 100)
-        warnings.warn(
-            f"{len(pending)} of {len(ENDPOINTS)} endpoints are not converted yet, tools.py serves "
-            f"them and their inputs are not checked for completeness:\n{names}",
-            stacklevel=1,
-        )
+    assert served == ENDPOINTS.keys()
+    assert {operation.name for operation in server.operations} == TABLE.keys() | {"WorkflowRunsWait"}
+
+
+def test_two_endpoints_of_one_operation_differ_by_the_last_input_of_the_path() -> None:
+    pairs = {name: endpoints_of(name) for name in TABLE if "also" in TABLE[name]}
+
+    assert pairs.keys() == {"RepoListGitRefs"}
+    for longer, shorter in pairs.values():
+        *rest, last = inputs_of(longer)
+        assert (longer.method, longer.path) == (shorter.method, f"{shorter.path}/{{{last.wire}}}")
+        assert ([field.wire for field in inputs_of(shorter)], last.required) == ([f.wire for f in rest], False)
+
+
+def test_descriptions_name_only_operations_that_exist(offline: AgentSimulator) -> None:
+    """Also those in the inputs, whose advice an agent gets with an error."""
+    verbs = {re.findall("[A-Z][a-z]+", operation.name)[0] for operation in server.operations if operation.name[0].isupper()}
+    likely = re.compile(rf"\b(?:{'|'.join(sorted(verbs))})[A-Z]\w+")
+    # Gitea's own words may look like the names of operations.
+    names = {operation.name for operation in server.operations} | set(likely.findall(json.dumps(SPEC)))
+    schemas = {o.name: json.dumps(offline.schema(o.group.name, o.name)) for o in server.operations}
+    texts = {o.name: o.doc + " ".join(["", *re.findall(r'"description": "(.*?)(?<!\\\\)"', schemas[o.name])]) for o in server.operations}
+
+    unknown = {name: set(likely.findall(text)) - names for name, text in texts.items()}
+    assert {name: words for name, words in unknown.items() if words} == {}

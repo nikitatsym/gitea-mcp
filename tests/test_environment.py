@@ -28,7 +28,7 @@ def _probe(directory: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-m", "integration", str(directory)],
         cwd=directory,
-        env=os.environ | {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live"},
+        env=os.environ | {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live", "PYTHONPATH": str(TESTS_DIR)},
         capture_output=True,
         text=True,
         check=False,

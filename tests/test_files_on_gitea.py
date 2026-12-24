@@ -169,7 +169,7 @@ def repo(agent: AgentSimulator) -> Iterator[None]:
 @pytest.fixture(scope="module")
 def targets(agent: AgentSimulator, repo: None) -> dict[str, dict[str, int]]:
     """An issue, its comment and a release, by the operations that attach a file to them."""
-    issue = agent.op(WRITE, "CreateIssue", **REPO, title="t", body="<brief>b</brief>")
+    issue = agent.op(WRITE, "IssueCreateIssue", **REPO, title="t", body="<brief>b</brief>")
     comment = agent.op(WRITE, "IssueCreateComment", **REPO, index=issue["number"], body="c")
     release = agent.op(WRITE, "RepoCreateRelease", **REPO, tag_name="v1")
     return {

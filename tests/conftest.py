@@ -25,8 +25,9 @@ import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from mcp.types import CallToolResult
-from mcp_plinth import LocalFiles, ToolError, use_files
+from mcp_plinth import ROOT, LocalFiles, ToolError, use_files
 from mcp_plinth.testing import Session, connect
+from spec import undeclared
 
 from gitea_mcp import GiteaClient, Settings
 from gitea_mcp.config import set_allow_public
@@ -89,6 +90,8 @@ class AgentSimulator:
 
     def outcome(self, group: str, operation: str, /, **params: Any) -> CallToolResult:
         """The answer as it is, a failed one too."""
+        if group == ROOT.name:
+            return self._portal.call(self._session.client.call_tool, operation, params)
         arguments = {"operation": operation, "params": params}
         return self._portal.call(self._session.client.call_tool, group, arguments)
 
@@ -101,25 +104,48 @@ class AgentSimulator:
             raise
 
     def text(self, group: str, operation: str, /, **params: Any) -> str:
+        if group == ROOT.name:
+            return self._answer(self._session.tool, operation, params)
         return self._answer(self._session.call, group, operation, params)
 
     def op(self, group: str, operation: str, /, **params: Any) -> Any:
         """The parsed result of an operation, called in the group that the test expects."""
         return json.loads(self.text(group, operation, **params))
 
-    def tool(self, name: str, /, **params: Any) -> Any:
-        """The parsed result of a tool of its own, outside the groups."""
-        return json.loads(self._answer(self._session.tool, name, params))
+    def schema(self, group: str, operation: str) -> dict[str, Any]:
+        """What the agent sees of the inputs."""
+        if group != ROOT.name:
+            return self.op(group, "schema", op=operation)
+        tools = self._portal.call(self._session.client.list_tools).tools
+        return next(tool.input_schema for tool in tools if tool.name == operation)
 
 
 @contextmanager
 def agent_session(client: GiteaClient) -> Iterator[AgentSimulator]:
-    """An agent whose session lives in a background event loop, so that tests stay synchronous."""
+    """An agent whose session lives in a background event loop, so that tests stay synchronous.
+
+    Whatever the test looks at, every request of the server has to be one that Gitea's spec declares.
+    """
+    problems: list[str] = []
+    redirects: set[httpx2.URL] = set()
+
+    def check(request: httpx2.Request) -> None:
+        # Where Gitea redirects to is its own matter.
+        if request.url not in redirects:
+            problems.extend(undeclared(request))
+
+    def follow(response: httpx2.Response) -> None:
+        if response.has_redirect_location:
+            redirects.add(response.request.url.join(response.headers["location"]))
+
+    client._http.event_hooks["request"].append(check)
+    client._http.event_hooks["response"].append(follow)
     with (
         start_blocking_portal() as portal,
         portal.wrap_async_context_manager(connect(server, client)) as session,
     ):
         yield AgentSimulator(portal, session)
+    assert not problems, "\n".join(problems)
 
 
 def mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> GiteaClient:

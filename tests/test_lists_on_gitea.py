@@ -119,7 +119,7 @@ def test_a_list_that_the_repository_does_not_have_is_empty(agent: AgentSimulator
         assert agent.op("gitea_read", operation, **where, page=1) == {"items": []}
     assert agent.op("gitea_read", "RepoGetIssueTemplates", **TARGET) == []
     assert agent.op("gitea_read", "ListWorkflowJobs", **TARGET) == {"items": []}
-    index = agent.op("gitea_write", "CreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
+    index = agent.op("gitea_write", "IssueCreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
     comment = agent.op("gitea_write", "IssueCreateComment", **TARGET, index=index, body="c")["id"]
     assert agent.op("gitea_read", "IssueGetIssueReactions", **TARGET, index=index) == []
     assert agent.op("gitea_read", "IssueGetIssueReactions", **TARGET, index=index, page=1) == {"items": []}
@@ -206,7 +206,7 @@ def test_the_files_of_a_commit(agent: AgentSimulator, repo: int) -> None:
     assert [f"many/{entry['path']}" for page in tree for entry in page["tree"]] == paths
     assert {page["total_count"] for page in tree} == {MANY}
     asked = [*paths[:3], "absent", *paths[3:]]
-    for operation in ("RepoGetFileContentsPost", "GetFilesContentsQuery"):
+    for operation in ("RepoGetFileContentsPost", "RepoGetFileContents"):
         pages = _pages(agent, operation, **TARGET, files=asked)
         assert [len(page["items"]) for page in pages] == [30, MANY + 1 - 30]
         found = [entry and entry["path"] for page in pages for entry in page["items"]]
@@ -214,7 +214,7 @@ def test_the_files_of_a_commit(agent: AgentSimulator, repo: int) -> None:
 
 
 def test_a_timeline(agent: AgentSimulator, repo: int) -> None:
-    index = agent.op("gitea_write", "CreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
+    index = agent.op("gitea_write", "IssueCreateIssue", **TARGET, title="t", body="<brief>t</brief>")["number"]
     issue = TARGET | {"index": index}
     comments = [agent.op("gitea_write", "IssueCreateComment", **issue, body=str(i))["id"] for i in range(5)]
 
@@ -367,6 +367,6 @@ def test_tokens_beyond_the_first_30(agent: AgentSimulator, repo: int) -> None:
         f" {_numbers(MANY)} SELECT (SELECT id FROM user WHERE name = '{USER}'), 't' || n, 'lists' || n, 'all' FROM s;"
     )
 
-    tokens = agent.op("gitea_read", "ListUserAccessTokens", username=USER, password=PASSWORD)
+    tokens = agent.op("gitea_read", "UserGetTokens", username=USER, password=PASSWORD)
 
     assert {f"t{n}" for n in range(1, MANY + 1)} <= {token["name"] for token in tokens}

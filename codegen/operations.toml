@@ -1,8 +1,11 @@
 # The operations and what each may do. An operation is named after the operationId of its
 # endpoint; an additional operation of the same endpoint has a name of its own and `endpoint`.
 #
-#   group     the tool that serves it: a decision about its effect, not the HTTP verb
+#   group     the tool that serves it: a decision about its effect, not the HTTP verb; "root" makes
+#             the operation a tool of its own
 #   endpoint  the operationId, for an additional operation
+#   also      the operationId of another endpoint that it serves: the same path without its last
+#             segment, which a caller then omits
 #   renamed   why the only operation of the endpoint is not named after it
 #   doc       the description, where the spec's one does not fit
 #   closed    inputs a caller does not get, with the reason: the refusal of such an input shows it
@@ -10,10 +13,11 @@
 #   fixed     inputs the server always sends, as JSON
 #   extra     inputs the server handles itself, for a hook in hooks.py
 #   response  "text" for a file that the spec declares as bytes; "file" to stream the answer to a file
-#             for the caller, whatever the spec declares
+#             for the caller, whatever the spec declares; "bytes" to give it to a hook as it is
+#   max_bytes refuse an answer in bytes that is larger, before it is read whole
+#   too_large what a caller should do then
 #   page_size return one page of this size by default, for a list too long to return whole
-#   whole     true to read all pages of an answer whose other fields hold for its list only;
-#             `page` and `limit` are then closed
+#   whole     true to read all pages although `page` is closed; `limit` has to be closed too
 #   end       what tells the last page where X-Total-Count does not, see `End` in client.py
 #   redirects true if the handler itself redirects; any other redirect is an error
 
@@ -46,6 +50,16 @@ group = "gitea_admin_write"
 
 [AdminAdoptRepository]
 group = "gitea_admin_write"
+
+[AdminCreateHook]
+group = "gitea_admin_write"
+doc = """Create a webhook of the whole instance.
+
+Without is_system_webhook in config it is a default webhook: Gitea copies it into every new repository,
+and the old ones do not get it. AdminListHooks shows those only with type = default or all."""
+
+[AdminCreateHook.amend.config]
+doc = "url and content_type (json or form) are needed. is_system_webhook = \"true\" makes it fire for every repository. secret signs what is sent; slack also needs channel and takes username, icon_url and color. Other keys are ignored."
 
 [AdminCreateOrg]
 group = "gitea_admin_write"
@@ -205,6 +219,13 @@ group = "gitea_delete"
 [DeleteUserVariable]
 group = "gitea_delete"
 
+[DownloadActionsRunJobLogs]
+group = "gitea_read"
+doc = "Get the log of a workflow job as text.\n\nA 404 error if the job has not started or its log has expired."
+response = "bytes"
+extra.tail = { type = "int", default = 200, min = 0, doc = "How many of the last lines to return; 0 for all." }
+extra.filter = { type = "string", doc = "Return only the lines that match this Python regex, whatever their case, such as error|fail|fatal; `tail` counts these lines." }
+
 [DownloadArtifact]
 group = "gitea_read"
 doc = "Get the file of an artifact, as a rule a zip.\n\nAn expired artifact still has metadata, but no file."
@@ -361,6 +382,21 @@ doc = "Gets a specific workflow run.\n\nAnswers in the compact form."
 group = "gitea_read"
 doc = "Gets a specific workflow run attempt.\n\nAnswers in the compact form."
 
+[GetWorkflowRunLogs]
+group = "gitea_read"
+doc = """Get the logs of the latest attempt of a workflow run as text, one item for the log of each job.
+
+Answers [{file, log}]. `file` is Gitea's name for the log, {workflow}-{job name}-{task id}.log with some
+characters replaced and a long name cut, so it does not identify the job: DownloadActionsRunJobLogs reads
+the log of a job by its id. A job that has not run, or whose log has expired or cannot be opened, is
+missing; if no job has a log, Gitea answers with a 404 error. More than 20 MiB of logs, packed or
+unpacked, are refused."""
+response = "bytes"
+max_bytes = 20971520
+too_large = "read the jobs one by one with DownloadActionsRunJobLogs"
+extra.tail = { type = "int", default = 100, min = 0, doc = "How many of the last lines of each log to return; 0 for all." }
+extra.filter = { type = "string", doc = "Return only the lines that match this Python regex, whatever their case, such as error|fail|fatal; `tail` counts these lines." }
+
 [GetWorkflowRuns]
 group = "gitea_read"
 page_size = 20
@@ -392,13 +428,29 @@ group = "gitea_delete"
 [IssueCreateComment]
 group = "gitea_write"
 
+[IssueCreateIssue]
+group = "gitea_write"
+doc = """Create an issue.
+
+If the user of the token may not write to the issues of the repository, Gitea leaves out assignees,
+labels, milestone and due_date and does not say so."""
+closed.assignee = "Gitea deprecates it: use assignees."
+
 [IssueCreateIssueAttachment]
 group = "gitea_write"
 doc = "Attach a file to an issue or a pull request."
 
+[IssueCreateIssueBlocking]
+group = "gitea_write"
+doc = "Make an issue block another one, which then cannot be closed first.\n\nindex is the issue that blocks, body_index the one that it blocks."
+
 [IssueCreateIssueCommentAttachment]
 group = "gitea_write"
 doc = "Attach a file to a comment."
+
+[IssueCreateIssueDependencies]
+group = "gitea_write"
+doc = "Make an issue depend on another one, which then has to be closed first.\n\nindex is the issue that depends, body_index the one that it depends on."
 
 [IssueCreateLabel]
 group = "gitea_write"
@@ -466,6 +518,15 @@ group = "gitea_write"
 [IssueEditCommentDeprecated]
 group = "gitea_write"
 doc = "Edit a comment.\n\nGitea deprecates it: use IssueEditComment."
+
+[IssueEditIssue]
+group = "gitea_write"
+doc = """Edit an issue or a pull request; what is omitted stays as it is.
+
+Labels are changed by IssueReplaceLabels and IssueAddLabel. If the user of the token has only written
+the issue and may not write to the others, Gitea leaves out assignees, milestone, projects and due_date
+and does not say so."""
+closed.assignee = "Gitea deprecates it: use assignees."
 
 [IssueEditIssueAttachment]
 group = "gitea_write"
@@ -570,6 +631,14 @@ group = "gitea_write"
 
 [IssueRemoveAssignees]
 group = "gitea_delete"
+
+[IssueRemoveIssueBlocking]
+group = "gitea_delete"
+doc = "Stop an issue from blocking another one.\n\nindex is the issue that blocks, body_index the one that it blocks."
+
+[IssueRemoveIssueDependencies]
+group = "gitea_delete"
+doc = "Remove a dependency of an issue on another one.\n\nindex is the issue that depends, body_index the one that it depends on."
 
 [IssueRemoveLabel]
 group = "gitea_delete"
@@ -695,6 +764,10 @@ group = "gitea_delete"
 
 [OrgCreate]
 group = "gitea_write"
+
+[OrgCreateHook]
+group = "gitea_admin_write"
+doc = "Create a webhook of an organization, for all its repositories."
 
 [OrgCreateLabel]
 group = "gitea_write"
@@ -967,6 +1040,20 @@ closed.branch_name = "Gitea deprecates it; pass rule_name."
 group = "gitea_write"
 closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
 
+[RepoCreateDeployToken]
+group = "gitea_admin_write"
+doc = """Add a deploy token to a repository: a password for git over HTTPS that opens this repository only.
+
+Only this answer shows it, in `token`. RepoListKeys and RepoDeleteKey list and delete it as a deploy key."""
+
+[RepoCreateHook]
+group = "gitea_admin_write"
+doc = "Create a webhook of a repository."
+
+[RepoCreateKey]
+group = "gitea_admin_write"
+doc = "Add a deploy key to a repository: an SSH key that opens this repository only."
+
 [RepoCreateProject]
 group = "gitea_write"
 
@@ -1212,6 +1299,14 @@ doc = "List a directory of a repository other than the root."
 [RepoGetEditorConfig]
 group = "gitea_read"
 
+[RepoGetFileContents]
+group = "gitea_read"
+doc = """Get the metadata and contents of requested files, with a token that may only read.
+
+RepoGetFileContentsPost does the same with a longer list: here the names go into the URL, and Gitea wants
+a token that may write for the other. The answer is the same: {items, next}, where `next` is the params
+to get the files that did not fit."""
+
 [RepoGetFileContentsPost]
 group = "gitea_read"
 doc = """Get the metadata and contents of requested files.
@@ -1342,6 +1437,11 @@ group = "gitea_read"
 
 [RepoListGitHooks]
 group = "gitea_read"
+
+[RepoListGitRefs]
+group = "gitea_read"
+also = "repoListAllGitRefs"
+doc = "List the git references of a repository: branches, tags and those of pull requests.\n\nIf there is none, Gitea answers with a 404 error, not with an empty list."
 
 [RepoListHooks]
 group = "gitea_read"
@@ -1574,11 +1674,23 @@ doc = "Check if one user is following another user.\n\nSuccess means yes, a 404 
 group = "gitea_read"
 doc = "Check if a user is blocked by the authenticated user.\n\nSuccess means blocked, a 404 error means not blocked."
 
+[UserCreateHook]
+group = "gitea_admin_write"
+doc = "Create a webhook of the user of the token, for all repositories of this user."
+
 [UserCreateOAuth2Application]
 group = "gitea_admin_write"
 
 [UserCreateRunnerRegistrationToken]
 group = "gitea_admin_write"
+
+[UserCreateToken]
+group = "gitea_admin_write"
+doc = """Create an access token of a user.
+
+Only this answer shows it, in `sha1`. Gitea wants a password here and takes an access token in its place;
+the new token then cannot have more scopes than that one."""
+extra.password = { type = "string", empty = "omit it to use the token of this server", doc = "The password of the user, or an access token with the scope write:user or all. Default: the token of this server, which opens other users only if it is an admin's." }
 
 [UserCurrentAddIssueToProjectColumn]
 group = "gitea_write"
@@ -1709,6 +1821,14 @@ group = "gitea_write"
 [UserCurrentTrackedTimes]
 group = "gitea_read"
 
+[UserDeleteAccessToken]
+group = "gitea_admin_write"
+doc = """Delete an access token of a user; it stops working at once.
+
+Gitea wants a password here and takes an access token in its place. Without the token of this server
+every later call fails until it gets a new one."""
+extra.password = { type = "string", empty = "omit it to use the token of this server", doc = "The password of the user, or an access token with the scope write:user or all. Default: the token of this server, which opens other users only if it is an admin's." }
+
 [UserDeleteAvatar]
 group = "gitea_delete"
 
@@ -1742,6 +1862,16 @@ group = "gitea_read"
 
 [UserGetStopWatches]
 group = "gitea_read"
+
+[UserGetTokens]
+group = "gitea_read"
+doc = """List the access tokens of a user, without the secrets.
+
+Gitea wants a password here and takes an access token in its place."""
+extra.password = { type = "string", empty = "omit it to use the token of this server", doc = "The password of the user, or an access token with the scope read:user or all. Default: the token of this server, which opens other users only if it is an admin's." }
+whole = true
+closed.page = "The server reads all pages: the params of a next page would repeat the password."
+closed.limit = "The server reads all pages, see `page`."
 
 [UserListActivityFeeds]
 group = "gitea_read"
@@ -1816,3 +1946,9 @@ doc = "Update an OAuth2 application.\n\nEvery update makes a new client_secret, 
 
 [UserVerifyGPGKey]
 group = "gitea_admin_write"
+
+[gitea_version]
+group = "root"
+endpoint = "getVersion"
+renamed = "Tools have no group to tell their server, so the name does."
+doc = "Get the versions of this MCP server and of the Gitea behind it."

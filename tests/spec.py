@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import json
 import keyword
+import re
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+
+import httpx2
 
 CODEGEN = Path(__file__).resolve().parent.parent / "codegen"
 
@@ -53,6 +56,12 @@ class Input:
     needed_if: dict[str, Any]
     only_if: dict[str, Any]
     not_with: frozenset[str]
+    default: Any
+    """What the server sends if the caller omits it, or None for nothing."""
+    filled: str
+    """The same in words, for a value that the server has to find out."""
+    carrier: str = ""
+    """The query input that carries it, as a field of a JSON object."""
 
 
 class UnknownForm(Exception):
@@ -195,7 +204,7 @@ def _input(
         wire=wire,
         place=place,
         schema=_amended_type(schema, amended),
-        required=amended.get("required", required),
+        required=amended.get("required", required) and "filled" not in amended,
         nullable=amended.get("nullable", False),
         encoding=amended.get("encoding"),
         max_bytes=amended.get("max_bytes"),
@@ -206,6 +215,8 @@ def _input(
         needed_if=amended.get("needed_if", {}),
         only_if=amended.get("only_if", {}),
         not_with=frozenset(amended.get("not_with", ())),
+        default=amended.get("default"),
+        filled=amended.get("filled", ""),
     )
 
 
@@ -248,6 +259,10 @@ def inputs_of(endpoint: Endpoint, own: dict[str, Any] | None = None) -> Iterator
     parameters = _parameters(endpoint)
     outside = {p["name"] for p in parameters if p["in"] != "body"}
     for parameter in parameters:
+        if definition := changes[0].get(parameter["name"], {}).get("json"):
+            for field in fields_of({"$ref": f"#/definitions/{definition}"}, "query"):
+                yield replace(field, carrier=parameter["name"])
+            continue
         if parameter["in"] != "body" or has_text_body(endpoint):
             required = parameter.get("required", False)
             schema = parameter.get("schema", parameter)
@@ -299,3 +314,58 @@ def keeps_fields(operation: str) -> bool:
     fields = _answer(endpoint_of(operation)).get("properties", {}).items()
     others = {name for name, field in fields if field.get("type") != "array"}
     return bool(others - {"ok", "total_count"})
+
+
+def endpoints_of(operation: str) -> list[Endpoint]:
+    """The endpoint of the operation, and the one that it reaches without the last input of the path."""
+    also = TABLE[operation].get("also")
+    return [endpoint_of(operation), *([ENDPOINTS[also]] if also else [])]
+
+
+def _templates() -> Iterator[tuple[int, str, re.Pattern[str], Endpoint]]:
+    """The paths of the endpoints, each with the number of its fixed characters: Gitea takes the most exact one."""
+    for endpoint in ENDPOINTS.values():
+        paths = [endpoint.path]
+        if any(i.place == "path" and not (i.required or i.filled) for i in inputs_of(endpoint)):
+            paths.append(endpoint.path.rpartition("/")[0])
+        for path in paths:
+            pattern = re.sub(r"\\{\w+\\}", "[^/]+", re.escape(path))
+            yield len(re.sub(r"{\w+}", "", path)), endpoint.method, re.compile(pattern), endpoint
+
+
+TEMPLATES = sorted(_templates(), key=lambda template: -template[0])
+
+
+def undeclared(request: httpx2.Request) -> list[str]:
+    """What the spec, with the amendments, does not know of a request to the API: Gitea would drop it silently."""
+    path = request.url.raw_path.decode().partition("?")[0]
+    where = f"{request.method} {path}"
+    if not path.startswith("/api/v1/"):
+        return []
+    path = path.removeprefix("/api/v1")
+    endpoint = next((e for _, m, p, e in TEMPLATES if m == request.method and p.fullmatch(path)), None)
+    if endpoint is None:
+        return [f"{where}: no such endpoint"]
+    inputs = list(inputs_of(endpoint))
+    query = {i.carrier or i.wire: i.required or bool(i.carrier) for i in inputs if i.place == "query"}
+    problems = [f"{where}: no query input {name}" for name in request.url.params.keys() - query.keys()]
+    needed = {name for name, required in query.items() if required}
+    problems += [f"{where}: needs {name}" for name in needed - request.url.params.keys()]
+    if has_form(endpoint) or has_text_body(endpoint):
+        return problems
+    if not has_body(endpoint):
+        return problems + ([f"{where}: takes no body"] if request.content else [])
+    body = [i for i in inputs if i.place == "body"]
+    return problems + list(_odd_fields(where, json.loads(request.content or "{}"), body))
+
+
+def _odd_fields(where: str, given: dict[str, Any], fields: list[Input]) -> Iterator[str]:
+    yield from (f"{where}: no field {name}" for name in given.keys() - {field.wire for field in fields})
+    yield from (f"{where}: needs {f.wire}" for f in fields if (f.required or f.filled) and f.wire not in given)
+    for field in fields:
+        target = resolve(field.schema)[1]
+        schema = target["items"] if target.get("type") == "array" else field.schema
+        if given.get(field.wire) and "properties" in resolve(schema)[1]:
+            value = given[field.wire]
+            for inner in value if isinstance(value, list) else [value]:
+                yield from _odd_fields(f"{where} {field.wire}", inner, fields_of(schema))

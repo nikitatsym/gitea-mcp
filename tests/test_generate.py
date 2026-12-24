@@ -70,6 +70,7 @@ def _build(monkeypatch, spec: Any, amendments: dict[str, Any], answer: Any = Non
     contract, binding = _generate(ROW, amendments, spec)
     monkeypatch.setattr(operations, "BEFORE", {})
     monkeypatch.setattr(operations, "AFTER", {})
+    monkeypatch.setattr(operations, "LOGIN", {})
     requests: list[httpx2.Request] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -635,3 +636,82 @@ def test_a_hook_of_an_unknown_operation_stops_the_server(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match=r"hooks of unknown operations: \['RepoSerch'\]"):
         operations.load(groups)
+
+
+def test_the_server_sends_a_default_that_the_caller_can_see_and_change(monkeypatch) -> None:
+    amendments = {"ThingOption": {"not": {"default": True, "reason": "r"}}}
+    spec = _with({"not": {"type": "boolean", "default": False}})
+
+    for given, sent in (({}, True), ({"not_": False}, False)):
+        request, _ = _call(monkeypatch, spec, given, amendments=amendments)
+        assert json.loads(request.content)["not"] is sent
+    contract, _ = _generate(ROW, amendments, spec)
+    (field,) = (f for f in contract["operations"]["ThingEdit"]["inputs"] if f["name"] == "not_")
+    assert field == {"name": "not_", "type": "bool", "default": True}
+
+
+@pytest.mark.parametrize(
+    ("amendments", "message"),
+    [
+        ({"ThingOption": {"not": {"default": False}}}, "`default` changes nothing"),
+        ({"ThingOption": {"note": {"default": "x"}}}, "`default` does not fit the input"),
+        ({"ThingOption": {"not": {"default": True, "required": True}}}, "`default` does not fit the input"),
+        ({"File": {"on": {"default": True}}}, r"File\.on: `default` and `filled` do not work inside an object"),
+        ({"File": {"on": {"filled": "x"}}}, r"File\.on: `default` and `filled` do not work inside an object"),
+    ],
+)
+def test_a_default_that_would_be_lost_is_refused(amendments, message) -> None:
+    spec = _with({"not": {"type": "boolean", "default": False}, "file": {"$ref": "#/definitions/File"}})
+    spec["definitions"]["File"] = {"type": "object", "properties": {"on": {"type": "boolean"}}}
+    amendments = {owner: {name: how | {"reason": "r"} for name, how in of.items()} for owner, of in amendments.items()}
+
+    with pytest.raises(generate.Refused, match=message):
+        _generate(ROW, amendments, spec)
+
+
+def test_an_input_that_the_server_fills_in_can_be_omitted_anywhere() -> None:
+    spec = copy.deepcopy(SPEC)
+    spec["paths"]["/things/{id}/sub"] = spec["paths"].pop("/things/{id}")
+    amendments = {"thingEdit": {"id": {"filled": "your own thing", "reason": "r"}}}
+
+    contract, _ = _generate(ROW, amendments, spec)
+
+    (field,) = (f for f in contract["operations"]["ThingEdit"]["inputs"] if f["name"] == "id")
+    assert field == {"name": "id", "type": "int", "doc": "Default: your own thing."}
+
+
+def test_a_text_in_the_query_can_carry_an_object(monkeypatch) -> None:
+    amendments = {"thingEdit": {"skip-to": {"json": "Place", "reason": "r"}}}
+    spec = copy.deepcopy(SPEC)
+    spec["definitions"]["Place"] = {"type": "object", "properties": {"pages": {"type": "array", "items": {"type": "integer"}}}}
+
+    for given in ({"pages": [1, 2]}, {}):
+        request, _ = _call(monkeypatch, spec, given, amendments=amendments)
+        assert json.loads(request.url.params["skip-to"]) == given
+    for name, change in [("skip-to", "Gone"), ("id", "Place")]:
+        with pytest.raises(generate.Refused, match=rf"^ThingEdit\.{name}: `json` needs a text in the query"):
+            _generate(ROW, {"thingEdit": {name: {"json": change, "reason": "r"}}}, spec)
+
+
+def test_every_endpoint_needs_a_row_and_one_row_can_serve_two() -> None:
+    spec = copy.deepcopy(SPEC)
+    spec["paths"]["/things"] = {"post": EDIT | {"operationId": "thingAdd", "parameters": EDIT["parameters"][1:]}}
+    optional = {"thingEdit": {"id": {"required": False, "reason": "r"}}}
+    both = {"ThingEdit": ROW["ThingEdit"] | {"also": "thingAdd"}}
+
+    _generate(both, optional, spec)
+    with pytest.raises(generate.Refused, match=r"^no operation serves \['thingAdd'\]"):
+        _generate(ROW, optional, spec)
+    with pytest.raises(generate.Refused, match="^ThingEdit: `also`, but the last segment of the path is required"):
+        _generate(both, {}, spec)
+    with pytest.raises(generate.Refused, match="^ThingEdit: `also` names thingEdit, which is not POST /things"):
+        _generate({"ThingEdit": ROW["ThingEdit"] | {"also": "thingEdit"}}, optional, spec)
+    spec["paths"]["/things"]["post"]["parameters"] = []
+    with pytest.raises(generate.Refused, match="^ThingEdit: `also` names thingAdd, which has other inputs"):
+        _generate(both, optional, spec)
+
+
+@pytest.mark.parametrize("row", [{"max_bytes": 9, "response": "bytes"}, {"max_bytes": 9, "too_large": "a", "response": "file"}])
+def test_a_limit_of_an_answer_comes_with_advice_and_for_bytes_only(row) -> None:
+    with pytest.raises(generate.Refused, match="^ThingEdit: `max_bytes` and `too_large` go together"):
+        _generate({"ThingEdit": ROW["ThingEdit"] | row}, {})

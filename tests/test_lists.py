@@ -44,7 +44,7 @@ class Gitea:
         self.where = {
             field.name: kinds[field.schema["type"]]
             for field in open_inputs(operation)
-            if field.required
+            if field.required or field.filled
         }
         if "brief" in TABLE[operation].get("extra", {}):
             self.where["brief"] = False
@@ -252,7 +252,7 @@ def test_an_empty_list_is_a_list(operation: str) -> None:
         assert agent.op("gitea_read", operation, **where) == []
 
 
-@pytest.mark.parametrize("operation", ["RepoGetFileContentsPost", "GetFilesContentsQuery"])
+@pytest.mark.parametrize("operation", ["RepoGetFileContentsPost", "RepoGetFileContents"])
 def test_next_has_the_files_that_gitea_left_out(operation: str) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         assert request.url.params["ref"] == "dev"
@@ -283,7 +283,7 @@ def test_the_list_of_tokens_is_whole() -> None:
         return gitea(request)
 
     with agent_session(mock_client(handler)) as agent:
-        tokens = agent.op("gitea_read", "ListUserAccessTokens", username="me", password="secret")
+        tokens = agent.op("gitea_read", "UserGetTokens", username="me", password="secret")
 
     assert [token["id"] for token in tokens] == [*range(70)]
     assert credentials == {f"Basic {base64.b64encode(b'me:secret').decode()}"}

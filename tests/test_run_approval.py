@@ -73,7 +73,7 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
         # purge also removes the fork.
         cleanup.callback(_ok, agent, "gitea_admin_write", "AdminDeleteUser", username=FORKER, purge=True)
         token = agent.op(
-            "gitea_admin_write", "CreateUserAccessToken",
+            "gitea_admin_write", "UserCreateToken",
             name=f"{PREFIX}-token",
             scopes=["all"],
             username=FORKER,
