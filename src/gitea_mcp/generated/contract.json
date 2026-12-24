@@ -5380,7 +5380,7 @@
   },
   "UserUpdateOAuth2Application": {
    "group": "gitea_admin_write",
-   "doc": "Update an OAuth2 application.\\n\\nEvery update makes a new client_secret, which only this answer shows; the old one stops working.",
+   "doc": "Update an OAuth2 application.\n\nEvery update makes a new client_secret, which only this answer shows; the old one stops working.",
    "inputs": [
     {"name": "id", "type": "int", "required": true, "doc": "application to be updated."},
     {"name": "confidential_client", "type": "bool", "required": true, "doc": "Whether the client is confidential; pass the current value to keep it."},
