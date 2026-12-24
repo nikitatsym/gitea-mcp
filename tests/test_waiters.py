@@ -10,9 +10,11 @@ calls so we can assert that notifications fire on status transitions.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import httpx
 import pytest
+from mcp import Client
 from waiter_fixtures import (
     JOB_LOGS_PATH,
     JOB_PATH,
@@ -26,6 +28,7 @@ from waiter_fixtures import (
 )
 
 import gitea_mcp.tools as tools_mod
+from gitea_mcp import server
 from gitea_mcp.client import GiteaError
 
 
@@ -51,9 +54,9 @@ class FakeContext:
             {"progress": progress, "total": total, "message": message}
         )
 
-    async def log(self, level, message, logger_name=None):
+    async def log(self, level, data, logger_name=None):
         self.logs.append(
-            {"level": level, "message": message, "logger_name": logger_name}
+            {"level": level, "message": data, "logger_name": logger_name}
         )
 
 
@@ -61,6 +64,33 @@ class FakeContext:
 
 
 class TestRunsWait:
+    def test_sdk_client_receives_progress_and_logs(self):
+        seed(make_handler({RUN_PATH: [(200, run_payload(42, "completed", "success"))]}))
+        progress_messages = []
+        logs = []
+
+        async def on_progress(progress, total, message):
+            progress_messages.append(message)
+
+        async def on_log(params):
+            logs.append(params.data)
+
+        async def flow():
+            async with Client(server.mcp, logging_callback=on_log, log_level="info") as client:
+                return await client.call_tool(
+                    "gitea_read",
+                    {"operation": "WorkflowRunsWait", "params": {
+                        "owner": "me", "repo": "proj", "run_id": 42, "include_jobs": False,
+                    }},
+                    progress_callback=on_progress,
+                )
+
+        result = asyncio.run(flow())
+        assert not result.is_error
+        assert json.loads(result.content[0].text)["status"] == "success"
+        assert "run #42 status: success" in progress_messages
+        assert any("run #42 finished with status=success" in message for message in logs)
+
     def test_reaches_success_after_polls(self):
         scripts = {
             RUN_PATH: [
@@ -178,6 +208,31 @@ class TestRunsWait:
 
 
 class TestPollFailureBudget:
+    @pytest.mark.parametrize("wait", [tools_mod.workflow_runs_wait, tools_mod.workflow_jobs_wait])
+    def test_poll_bug_is_not_retried(self, wait):
+        attempts = 0
+
+        def broken_read(request):
+            nonlocal attempts
+            attempts += 1
+            raise TypeError("bad poll")
+
+        seed(broken_read)
+        with pytest.raises(TypeError, match="bad poll"):
+            asyncio.run(wait("me", "proj", 42, interval=0.01, max_poll_failures=3))
+        assert attempts == 1
+
+    def test_empty_job_reply_is_retried(self):
+        seed(make_handler({JOB_PATH: [
+            (200, job_payload(7, "in_progress")),
+            (200, ""),
+            (200, job_payload(7, "completed", "success")),
+        ]}))
+        result = asyncio.run(tools_mod.workflow_jobs_wait("me", "proj", 7, include_log=False))
+        assert result["terminated"] and result["status"] == "success"
+        assert result["poll_failures"] == 1
+        assert "empty response body" in result["last_poll_error"]
+
     def test_transient_blip_is_tolerated(self):
         scripts = {
             RUN_PATH: [
@@ -238,6 +293,27 @@ class TestPollFailureBudget:
 
 
 # ── workflow_jobs_wait ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("failure", ["jobs", "failed_logs", "job_log"])
+def test_enrichment_bug_keeps_completed_wait(failure, caplog):
+    def handler(request):
+        if request.url.path == JOB_PATH:
+            return httpx.Response(200, json=job_payload(7, "completed", "failure"))
+        if request.url.path == RUN_PATH:
+            return httpx.Response(200, json=run_payload(42, "completed", "failure"))
+        if request.url.path == RUN_JOBS_PATH and failure == "failed_logs":
+            return httpx.Response(200, json={"jobs": [job_payload(7, "completed", "failure")]})
+        raise TypeError("bad enrichment")
+
+    seed(handler)
+    if failure == "job_log":
+        result = asyncio.run(tools_mod.workflow_jobs_wait("me", "proj", 7))
+    else:
+        result = asyncio.run(tools_mod.workflow_runs_wait("me", "proj", 42))
+    assert result["terminated"] and result["status"] == "failure"
+    assert "bad enrichment" in result["enrichment_error"]
+    assert any(r.exc_info and str(r.exc_info[1]) == "bad enrichment" for r in caplog.records)
 
 
 class TestJobsWait:

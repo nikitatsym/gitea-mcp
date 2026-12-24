@@ -136,10 +136,11 @@ class TestHelpSearch:
 class TestHelpOptionalRendering:
     def test_none_default_renders_as_optional(self):
         """A `= None` default renders as `param?: T`, with no `=None` suffix."""
-        def fn_with_none(owner: str, milestone: int = None):  # noqa: RUF013 - the sloppy shape is the test subject
+        def fn_with_none(owner: str, milestone: int | None = None):
             """Op with None default."""
 
         _seed({"gitea_write": {"FnWithNone": fn_with_none}})
         out = _build_help("gitea_write")
         assert "owner: str" in out
         assert "milestone?: int" in out
+        assert "=None" not in out

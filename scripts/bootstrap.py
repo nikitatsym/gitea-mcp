@@ -67,7 +67,7 @@ def wait_for_ready(url: str, timeout: int) -> None:
                 print(f"[bootstrap] ready after {elapsed}s ({attempts} attempts)")
                 return
             last_error = f"HTTP {r.status_code}"
-        except Exception as e:  # noqa: BLE001 - container not up yet
+        except httpx.RequestError as e:
             # no-report: container not up yet is expected; last error goes into the TimeoutError
             last_error = type(e).__name__
         if attempts % 6 == 0:
@@ -124,7 +124,7 @@ def existing_token_works(url: str) -> str | None:
         )
         if r.status_code == 200:
             return token
-    except Exception:  # noqa: BLE001 - any failure means "re-mint"
+    except httpx.RequestError:
         # no-report: an unusable cached token just means the caller mints a fresh one
         return None
     return None

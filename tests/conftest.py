@@ -2,7 +2,7 @@
 
 This conftest does NOT manage the Docker lifecycle. It assumes a Gitea
 instance is already running with a valid token recorded in `tests/.env`
-(produced by `scripts/bootstrap.py` — usually invoked via `npm run gitea:up`).
+(produced by `scripts/bootstrap.py` via `python3 dev.py e2e`).
 
 Integration tests are opt-in (deselected by default). When explicitly
 selected without a running instance they fail loudly (see
@@ -67,7 +67,7 @@ def pytest_collection_modifyitems(config, items):
     if selected and missing:
         raise pytest.UsageError(
             f"{len(selected)} integration test(s) selected but {missing} not set. "
-            "Run `npm run gitea:up` first."
+            "Run `python3 dev.py e2e` to start Gitea and write tests/.env."
         )
 
 
@@ -268,27 +268,16 @@ def plant_bare_repo(owner: str, name: str) -> None:
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
-def _require_env(*names: str) -> dict[str, str]:
-    """Read integration configuration provisioned by scripts/bootstrap.py."""
-    missing = [n for n in names if not os.environ.get(n)]
-    if missing:
-        pytest.skip(
-            f"Integration test requires env vars {missing}. "
-            f"Run `npm run gitea:up` to start Gitea and write tests/.env."
-        )
-    return {n: os.environ[n] for n in names}
-
-
 @pytest.fixture(scope="session")
 def gitea_instance() -> str:
-    """URL of the running Gitea instance. Skips the test if env isn't set."""
-    return _require_env("GITEA_URL")["GITEA_URL"]
+    """URL of the running Gitea instance."""
+    return os.environ["GITEA_URL"]
 
 
 @pytest.fixture(scope="session")
 def gitea_token(gitea_instance: str) -> str:
-    """API token for the test instance. Skips the test if env isn't set."""
-    return _require_env("GITEA_TOKEN")["GITEA_TOKEN"]
+    """API token for the test instance."""
+    return os.environ["GITEA_TOKEN"]
 
 
 @pytest.fixture(scope="session")

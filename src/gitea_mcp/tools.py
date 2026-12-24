@@ -6119,7 +6119,7 @@ def remove_pull_reviewers(
 # the local task, not the run. Pattern: mcp-server-v2 "Long-running waiters".
 
 
-_log_wait = logging.getLogger("gitea_mcp.wait")
+_wait_logger = logging.getLogger("gitea_mcp.wait")
 
 # One transient blip must not kill a minutes-long wait; fatal 4xx never heal.
 _MAX_POLL_FAILURES_DEFAULT = 3
@@ -6172,6 +6172,9 @@ async def _emit_wait_summary(
         )
 
 
+_WAIT_JSON_ERRORS = (GiteaError, httpx.RequestError, json.JSONDecodeError, UnicodeDecodeError)
+
+
 def _poll_error_is_fatal(e: Exception) -> bool:
     """4xx (except 429) won't heal on retry; everything else is budgeted."""
     return (
@@ -6193,36 +6196,24 @@ def _effective_status(payload) -> str | None:
 
 
 async def _emit_progress(ctx, progress: float, total, message: str) -> None:
-    """Best-effort progress emit - never breaks polling on transport errors."""
-    if ctx is None:
-        return
-    try:
+    if ctx is not None:
         await ctx.report_progress(progress=progress, total=total, message=message)
-    except Exception:  # noqa: BLE001 - progress is best-effort, never fatal
-        # no-report: MCP progress is decoration, logged at debug; must not abort the wait
-        _log_wait.debug("report_progress failed", exc_info=True)
 
 
 async def _emit_log(ctx, level: str, message: str) -> None:
-    """Best-effort log emit - never breaks polling on transport errors."""
-    if ctx is None:
-        return
-    try:
-        await ctx.log(level=level, message=message)
-    except Exception:  # noqa: BLE001 - log notifications are best-effort
-        # no-report: MCP log notification is decoration, logged at debug; must not abort the wait
-        _log_wait.debug("ctx.log failed", exc_info=True)
+    if ctx is not None:
+        await ctx.log(level=level, data=message)
 
 
 def _fetch_run_slim(owner: str, repo: str, run_id: int) -> dict:
     return slim_workflow_run(
-        get_client().get(f"/repos/{owner}/{repo}/actions/runs/{run_id}")
+        get_client().get(f"/repos/{owner}/{repo}/actions/runs/{run_id}", require_body=True)
     )
 
 
 def _fetch_job_slim(owner: str, repo: str, job_id: int) -> dict:
     return slim_job(
-        get_client().get(f"/repos/{owner}/{repo}/actions/jobs/{job_id}")
+        get_client().get(f"/repos/{owner}/{repo}/actions/jobs/{job_id}", require_body=True)
     )
 
 
@@ -6263,7 +6254,7 @@ def _fetch_failed_job_logs(owner: str, repo: str, jobs: list, log_tail: int) -> 
             continue
         try:
             out[jid] = _job_log_tail(owner, repo, jid, log_tail)
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
+        except (GiteaError, httpx.RequestError) as e:
             # no-report: the error is returned as this job's log content
             out[jid] = {"error": f"failed to fetch log: {e}"}
     return out
@@ -6327,7 +6318,7 @@ async def workflow_runs_wait(
         elapsed = time.monotonic() - start
         try:
             run = await asyncio.to_thread(_fetch_run_slim, owner, repo, run_id)
-        except Exception as e:
+        except _WAIT_JSON_ERRORS as e:
             # no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
             polls += 1
             poll_failures += 1
@@ -6382,27 +6373,25 @@ async def workflow_runs_wait(
     )
 
     if include_jobs:
-        # A blip here must not discard a wait that already completed -
-        # absorb and report instead of raising away minutes of progress.
         try:
             jobs = await asyncio.to_thread(_fetch_run_jobs_slim, owner, repo, run_id)
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
-            # no-report: returned to the caller as enrichment_error on a finished wait
-            result["enrichment_error"] = f"failed to fetch jobs: {e}"
-            jobs = None
-        if jobs is not None:
             result["jobs"] = jobs
             if include_failed_logs:
-                failed_logs = await asyncio.to_thread(
+                result["failed_logs"] = await asyncio.to_thread(
                     _fetch_failed_job_logs, owner, repo, jobs, log_tail
                 )
-                result["failed_logs"] = failed_logs
-                if failed_logs:
-                    await _emit_log(
-                        ctx, "error",
-                        f"run #{run_id}: {len(failed_logs)} failed job(s); "
-                        f"trailing log attached (tail={log_tail})",
-                    )
+        except Exception as e:
+            # no-report: returned to the caller as enrichment_error on a finished wait
+            if not isinstance(e, _WAIT_JSON_ERRORS):
+                _wait_logger.exception("Failed to enrich run %s/%s#%s", owner, repo, run_id)
+            stage = "failed job logs" if "jobs" in result else "jobs"
+            result["enrichment_error"] = f"failed to fetch {stage}: {e}"
+        if failed_logs := result.get("failed_logs"):
+            await _emit_log(
+                ctx, "error",
+                f"run #{run_id}: {len(failed_logs)} failed job(s); "
+                f"trailing log attached (tail={log_tail})",
+            )
 
     return result
 
@@ -6446,7 +6435,7 @@ async def workflow_jobs_wait(
         elapsed = time.monotonic() - start
         try:
             job = await asyncio.to_thread(_fetch_job_slim, owner, repo, job_id)
-        except Exception as e:
+        except _WAIT_JSON_ERRORS as e:
             # no-report: budgeted transient retry; fatal or budget-exhausted re-raises below
             polls += 1
             poll_failures += 1
@@ -6505,9 +6494,13 @@ async def workflow_jobs_wait(
             result["log"] = await asyncio.to_thread(
                 _job_log_tail, owner, repo, job_id, log_tail
             )
-        except Exception as e:  # noqa: BLE001 - surface as content, not abort
+        except Exception as e:
             # no-report: the error is returned as the log content of a finished wait
-            result["log"] = {"error": f"failed to fetch log: {e}"}
+            message = f"failed to fetch log: {e}"
+            result["log"] = {"error": message}
+            if not isinstance(e, (GiteaError, httpx.RequestError)):
+                _wait_logger.exception("Failed to enrich job %s/%s#%s", owner, repo, job_id)
+                result["enrichment_error"] = message
 
     return result
 
@@ -6568,20 +6561,19 @@ async def _enrich_job_final(handle: _WaitHandle) -> None:
             _job_log_tail,
             handle.owner, handle.repo, handle.target_id, opts.get("log_tail", 100),
         )
-    except Exception as e:  # noqa: BLE001 - surface as content, not abort
+    except (GiteaError, httpx.RequestError) as e:
         # no-report: the error is returned as the log content of the final snapshot
         handle.final_extras["log"] = {"error": f"failed to fetch log: {e}"}
 
 
-async def _wait_loop(handle: _WaitHandle, do_poll, enrich_final) -> None:
-    """Shared background loop: budgeted transient failures, max_lifetime
-    cap, enrichment once terminal."""
+async def _wait_loop(handle: _WaitHandle, do_poll, enrich_final, terminal: bool) -> None:
+    """Poll if needed, then enrich the terminal snapshot exactly once."""
     interval = handle.options["interval"]
     max_failures = handle.options.get("max_poll_failures", _MAX_POLL_FAILURES_DEFAULT)
     max_lifetime = handle.options.get("max_lifetime", _MAX_LIFETIME_DEFAULT)
     consecutive_failures = 0
     try:
-        while True:
+        while not terminal:
             await asyncio.sleep(interval)
             if max_lifetime > 0 and (time.time() - handle.started_at) >= max_lifetime:
                 handle.mark_timed_out(
@@ -6591,7 +6583,7 @@ async def _wait_loop(handle: _WaitHandle, do_poll, enrich_final) -> None:
                 return
             try:
                 terminal = await do_poll(handle)
-            except Exception as e:  # noqa: BLE001 - classified below
+            except _WAIT_JSON_ERRORS as e:
                 # no-report: budgeted transient retry; record_poll_failure puts it in the snapshot
                 consecutive_failures += 1
                 handle.record_poll_failure(str(e))
@@ -6604,21 +6596,31 @@ async def _wait_loop(handle: _WaitHandle, do_poll, enrich_final) -> None:
                     return
                 continue
             consecutive_failures = 0
-            if terminal:
-                try:
-                    await enrich_final(handle)
-                except Exception as e:  # noqa: BLE001 - enrichment is best-effort
-                    # no-report: recorded in the snapshot as enrichment_error
-                    handle.final_extras["enrichment_error"] = str(e)
-                handle.mark_terminated()
-                return
+
+        try:
+            await enrich_final(handle)
+        except Exception as e:
+            # no-report: recorded in the snapshot as enrichment_error
+            if not isinstance(e, _WAIT_JSON_ERRORS):
+                _wait_logger.exception("Failed to enrich wait %s", handle.wait_id)
+            handle.final_extras["enrichment_error"] = str(e) or type(e).__name__
+        handle.mark_terminated()
     except asyncio.CancelledError:
         # no-report: our own cancel path, re-raised below after recording it
         handle.mark_terminated(error="cancelled")
         raise
+    except Exception as e:
+        # A detached task has no awaiting caller. Wake pollers before propagating the crash.
+        handle.mark_terminated(error=f"wait task failed: {e}")
+        raise
 
 
-async def _wait_start_snapshot(handle: _WaitHandle, do_poll, enrich_final, loop_fn):
+def _report_wait_crash(task: asyncio.Task) -> None:
+    if not task.cancelled() and (error := task.exception()) is not None:
+        _wait_logger.error("Wait %s crashed", task.get_name(), exc_info=error)
+
+
+async def _wait_start_snapshot(handle: _WaitHandle, do_poll, enrich_final):
     """First poll inline, then either finish or spawn the background loop.
 
     An already-terminal target never gets a task, so `wait_start` on a finished
@@ -6626,21 +6628,20 @@ async def _wait_start_snapshot(handle: _WaitHandle, do_poll, enrich_final, loop_
     """
     try:
         terminal = await do_poll(handle)
-    except Exception as e:  # noqa: BLE001 - reported via snapshot
+    except _WAIT_JSON_ERRORS as e:
         # no-report: reported to the caller in snapshot["error"] instead of raising
         handle.mark_terminated(error=f"initial poll failed: {e}")
         return handle.snapshot()
+    except (Exception, asyncio.CancelledError) as e:
+        handle.mark_terminated(error=f"initial poll failed: {str(e) or type(e).__name__}")
+        raise
 
+    completion = _wait_loop(handle, do_poll, enrich_final, terminal)
     if terminal:
-        try:
-            await enrich_final(handle)
-        except Exception as e:  # noqa: BLE001 - enrichment is best-effort
-            # no-report: recorded in the snapshot as enrichment_error
-            handle.final_extras["enrichment_error"] = str(e)
-        handle.mark_terminated()
-        return handle.snapshot()
-
-    handle.task = asyncio.create_task(loop_fn(handle))
+        await completion
+    else:
+        handle.task = asyncio.create_task(completion, name=handle.wait_id)
+        handle.task.add_done_callback(_report_wait_crash)
     return handle.snapshot()
 
 
@@ -6662,14 +6663,6 @@ async def _await_terminal_or_timeout(handle: _WaitHandle, max_block: float) -> d
     return handle.snapshot()
 
 
-async def _run_loop(handle: _WaitHandle) -> None:
-    await _wait_loop(handle, _do_run_poll, _enrich_run_final)
-
-
-async def _job_loop(handle: _WaitHandle) -> None:
-    await _wait_loop(handle, _do_job_poll, _enrich_job_final)
-
-
 async def _cancel_handle(handle: _WaitHandle) -> None:
     """Cancel the polling task and make sure the handle ends up terminal.
 
@@ -6686,11 +6679,10 @@ async def _cancel_handle(handle: _WaitHandle) -> None:
         except asyncio.CancelledError:
             # no-report: the expected outcome of the cancel we just issued
             pass
-        except Exception as e:  # noqa: BLE001 - the task died of its own error
-            # no-report: recorded on the handle so the snapshot names the real failure
+        except Exception as e:
             if not handle.done_event.is_set():
                 handle.mark_terminated(error=f"wait task failed: {e}")
-            return
+            raise
     if not handle.done_event.is_set():
         handle.mark_terminated(error="cancelled")
 
@@ -6770,9 +6762,7 @@ async def workflow_runs_wait_start(
         "log_tail": log_tail,
     }
     handle = _WAIT_REGISTRY.new_handle("run", owner, repo, run_id, options)
-    return await _wait_start_snapshot(
-        handle, _do_run_poll, _enrich_run_final, _run_loop,
-    )
+    return await _wait_start_snapshot(handle, _do_run_poll, _enrich_run_final)
 
 
 @op(gitea_read)
@@ -6843,9 +6833,7 @@ async def workflow_jobs_wait_start(
         "log_tail": log_tail,
     }
     handle = _WAIT_REGISTRY.new_handle("job", owner, repo, job_id, options)
-    return await _wait_start_snapshot(
-        handle, _do_job_poll, _enrich_job_final, _job_loop,
-    )
+    return await _wait_start_snapshot(handle, _do_job_poll, _enrich_job_final)
 
 
 @op(gitea_read)

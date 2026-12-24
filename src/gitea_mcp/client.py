@@ -100,9 +100,11 @@ class GiteaClient:
             r.close()
         return b"".join(chunks)
 
-    def _json(self, method: str, path: str, **kwargs):
+    def _json(self, method: str, path: str, *, require_body: bool = False, **kwargs):
         r = self._request(method, path, **kwargs)
         if r.status_code == 204 or not r.content:
+            if require_body:
+                raise GiteaError(r.status_code, method, path, "empty response body (expected JSON)")
             return None
         return r.json()
 
@@ -132,8 +134,8 @@ class GiteaClient:
 
     # ── convenience HTTP verbs ───────────────────────────────
 
-    def get(self, path: str, params: dict | None = None):
-        return self._json("GET", path, params=params)
+    def get(self, path: str, params: dict | None = None, *, require_body: bool = False):
+        return self._json("GET", path, params=params, require_body=require_body)
 
     def post(self, path: str, json=None, **kwargs):
         return self._json("POST", path, json=json, **kwargs)

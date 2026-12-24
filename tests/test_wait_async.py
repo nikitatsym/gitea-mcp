@@ -120,6 +120,40 @@ class TestWaitStartPoll:
         assert "initial poll failed" in snap["error"]
         assert WAIT_REGISTRY.get(snap["wait_id"]).task is None
 
+    @pytest.mark.parametrize("start", [tools_mod.workflow_runs_wait_start, tools_mod.workflow_jobs_wait_start])
+    def test_initial_poll_bug_closes_handle(self, start):
+        def broken_read(request):
+            raise TypeError("broken initial read")
+
+        seed(broken_read)
+        with pytest.raises(TypeError, match="broken initial read"):
+            asyncio.run(start("me", "proj", 42))
+        (handle,) = WAIT_REGISTRY.all_handles()
+        assert "broken initial read" in handle.error
+        assert handle.done_event.is_set()
+        assert WAIT_REGISTRY.reap_old(now=float("inf")) == 1
+
+    @pytest.mark.parametrize("background", [False, True])
+    def test_enrichment_bug_preserves_terminal_snapshot(self, monkeypatch, caplog, background):
+        steps = [("completed", "success")]
+        if background:
+            steps.insert(0, ("queued", None))
+        seed_run_script(*steps)
+
+        def broken_jobs(*args):
+            raise TypeError("broken jobs decoder")
+
+        monkeypatch.setattr(tools_mod, "_fetch_run_jobs_slim", broken_jobs)
+
+        async def flow():
+            snap = await _start_run()
+            return await tools_mod.workflow_runs_wait_poll(snap["wait_id"], max_block=2)
+
+        poll = asyncio.run(flow())
+        assert poll["terminated"] and poll["status"] == "success"
+        assert "broken jobs decoder" in poll["enrichment_error"]
+        assert any(r.exc_info and str(r.exc_info[1]) == "broken jobs decoder" for r in caplog.records)
+
     def test_cancel_running_marks_cancelled(self):
         seed_run_script(("in_progress", None))
 
@@ -149,10 +183,34 @@ class TestWaitStartPoll:
 
 
 class TestWaitResilience:
-    def test_transient_poll_failure_recovers(self):
+    def test_background_bug_wakes_pollers_without_retry(self, monkeypatch, caplog):
+        seed_run_script(("queued", None))
+
+        def broken_fetch(*args):
+            raise TypeError("broken run decoder")
+
+        async def flow():
+            start = await _start_run()
+            monkeypatch.setattr(tools_mod, "_fetch_run_slim", broken_fetch)
+            handle = WAIT_REGISTRY.get(start["wait_id"])
+            with pytest.raises(TypeError, match="broken run decoder"):
+                await handle.task
+            assert any(r.exc_info and str(r.exc_info[1]) == "broken run decoder" for r in caplog.records)
+            return await tools_mod.workflow_runs_wait_poll(start["wait_id"], max_block=0.1)
+
+        poll = asyncio.run(flow())
+        assert "broken run decoder" in poll["error"]
+        assert "poll_failures" not in poll
+        assert not poll["timed_out"]
+
+    @pytest.mark.parametrize("reply, reason", [
+        ((502, {"message": "bad gateway"}), "502"),
+        ((200, ""), "empty response body"),
+    ])
+    def test_transient_poll_failure_recovers(self, reply, reason):
         seed_run_script(
             ("in_progress", None), ("completed", "success"),
-            jobs=[], extra=[(502, {"message": "bad gateway"})],
+            jobs=[], extra=[reply],
         )
 
         async def flow():
@@ -165,7 +223,7 @@ class TestWaitResilience:
         assert poll["terminated"] is True
         assert poll["status"] == "success"
         assert poll["poll_failures"] == 1
-        assert "502" in poll["last_poll_error"]
+        assert reason in poll["last_poll_error"]
 
     def test_consecutive_failures_exhaust_budget(self):
         # The 502 is the last item, so it repeats forever.

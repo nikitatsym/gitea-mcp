@@ -113,12 +113,10 @@ UNANALYZABLE_OK: dict[str, tuple[str, ...]] = {
     "workflow_jobs_wait_start": (
         "passes around _do_job_poll(), which makes HTTP calls this extractor cannot read",
         "passes around _enrich_job_final(), which makes HTTP calls this extractor cannot read",
-        "passes around _job_loop(), which makes HTTP calls this extractor cannot read",
     ),
     "workflow_runs_wait_start": (
         "passes around _do_run_poll(), which makes HTTP calls this extractor cannot read",
         "passes around _enrich_run_final(), which makes HTTP calls this extractor cannot read",
-        "passes around _run_loop(), which makes HTTP calls this extractor cannot read",
     ),
 }
 
@@ -279,7 +277,9 @@ class _OpExtractor:
         self.module = sys.modules[fn.__module__]
         self.params = list(inspect.signature(fn).parameters)
         tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
-        self.stmts: list[ast.stmt] = tree.body[0].body  # type: ignore[attr-defined]
+        definition = tree.body[0]
+        assert isinstance(definition, (ast.FunctionDef, ast.AsyncFunctionDef)), fn.__qualname__
+        self.stmts = definition.body
         self.reasons: list[str] = []
         self.clients = self._client_bindings()
 
