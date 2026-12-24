@@ -445,7 +445,7 @@ def test_ci_is_awaited_by_the_pushed_commit_and_by_the_run(agent: AgentSimulator
         assert any(url.endswith(f"/repos/{ADMIN_USER}/{REPO}/actions/runs/{runs[0]['id']}") for url in urls)
 
     by_commit = agent.op("gitea_read", "WorkflowRunsWait", **TARGET, head_sha=newest["sha"])
-    by_run = agent.op("gitea_read", "WorkflowRunsWait", **TARGET, run_id=runs[0]["id"])
+    by_run = agent.op("gitea_read", "WorkflowRunsWait", **TARGET, run=runs[0]["id"])
 
     assert by_commit["finished"] is True
     assert [(r["id"], r["conclusion"]) for r in by_commit["result"]] == [

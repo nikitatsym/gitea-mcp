@@ -61,7 +61,7 @@ def test_a_run_is_awaited_and_its_failed_jobs_come_with_log_tails() -> None:
         "/actions/jobs/2/logs": ["one\ntwo\nthree\n"],
     }
 
-    answer, paths = _wait(script, run_id=7, log_tail=2)
+    answer, paths = _wait(script, run=7, log_tail=2)
 
     assert answer["finished"] is True
     assert [(r["id"], r["conclusion"]) for r in answer["result"]] == [(7, "failure")]
@@ -114,14 +114,14 @@ def test_a_run_held_for_approval_ends_the_wait() -> None:
         "/actions/runs/7/jobs": [{"jobs": []}],
     }
 
-    answer, _ = _wait(script, run_id=7)
+    answer, _ = _wait(script, run=7)
 
     assert (answer["finished"], answer["result"][0]["status"]) == (True, "waiting")
 
 
-@pytest.mark.parametrize("params", [{}, {"run_id": 7, "head_sha": SHA}])
+@pytest.mark.parametrize("params", [{}, {"run": 7, "head_sha": SHA}])
 def test_exactly_one_of_run_and_commit_is_needed(params) -> None:
-    assert _wait({}, **params) == ("pass either run_id or head_sha", [])
+    assert _wait({}, **params) == ("pass either run or head_sha", [])
 
 
 def test_a_short_hash_is_refused() -> None:

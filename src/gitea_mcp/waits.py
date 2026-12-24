@@ -22,7 +22,7 @@ _START_LIMIT = 60.0
 async def workflow_runs_wait(
     owner: str,
     repo: str,
-    run_id: Annotated[int, Field(description="The `id` of a run, not its run_number.")]
+    run: Annotated[int, Field(description="The `id` of a run, not its run_number.")]
     | Unset = UNSET,
     head_sha: Annotated[
         str,
@@ -42,21 +42,21 @@ async def workflow_runs_wait(
     `finished` is false, call again with the same parameters. A commit that starts no workflow
     within a minute ends the wait with an empty `result`. A run with the status `waiting` also
     ends it: the run is held until ApproveWorkflowRun."""
-    if (run_id is UNSET) == (head_sha is UNSET):
-        raise ToolError("pass either run_id or head_sha")
+    if (run is UNSET) == (head_sha is UNSET):
+        raise ToolError("pass either run or head_sha")
     client = get_client()
     base = f"/repos/{owner}/{repo}"
     empty_since = math.inf
 
     def poll() -> list[dict[str, Any]]:
         nonlocal empty_since
-        if run_id is not UNSET:
-            return [slim_workflow_run(client.get(f"{base}/actions/runs/{run_id}"))]
+        if run is not UNSET:
+            return [slim_workflow_run(client.get(f"{base}/actions/runs/{run}"))]
         runs = client.paginate(f"{base}/actions/runs", {"head_sha": head_sha}, "workflow_runs")
         if not runs and empty_since == math.inf:
             client.get(f"{base}/git/commits/{head_sha}")  # an unknown commit is an error, not a wait
             empty_since = time.monotonic()
-        return [slim_workflow_run(run) for run in runs]
+        return [slim_workflow_run(found) for found in runs]
 
     def nothing_started(runs: list[dict[str, Any]] | None) -> bool:
         return runs == [] and time.monotonic() - empty_since >= _START_LIMIT
@@ -74,8 +74,8 @@ async def workflow_runs_wait(
 
     def add_jobs(runs: list[dict[str, Any]], extras: dict[str, Any]) -> None:
         jobs = extras["jobs"] = []
-        for run in runs:
-            found = client.paginate(f"{base}/actions/runs/{run['id']}/jobs", items="jobs")
+        for ended in runs:
+            found = client.paginate(f"{base}/actions/runs/{ended['id']}/jobs", items="jobs")
             jobs += [slim_job(job) for job in found]
         if log_tail:
             logs = extras["failed_logs"] = {}
