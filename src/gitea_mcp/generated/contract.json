@@ -162,8 +162,10 @@
    "inputs": [
     {"name": "username", "type": "string", "required": true, "doc": "username of the user who is to receive a public key."},
     {"name": "key", "type": "string", "required": true, "doc": "An armored SSH key to add."},
-    {"name": "title", "type": "string", "required": true, "doc": "Title of the key to add."},
-    {"name": "read_only", "type": "bool", "doc": "Describe if the key has only read access or read/write."}
+    {"name": "title", "type": "string", "required": true, "doc": "Title of the key to add."}
+   ],
+   "closed": [
+    {"name": "read_only", "why": "Gitea ignores it: the key can write wherever its user can. A key that may only read is a deploy key, RepoCreateKey."}
    ]
   },
   "AdminCreateRepo": {
@@ -5303,8 +5305,10 @@
    "doc": "Create a public key",
    "inputs": [
     {"name": "key", "type": "string", "required": true, "doc": "An armored SSH key to add."},
-    {"name": "title", "type": "string", "required": true, "doc": "Title of the key to add."},
-    {"name": "read_only", "type": "bool", "doc": "Describe if the key has only read access or read/write."}
+    {"name": "title", "type": "string", "required": true, "doc": "Title of the key to add."}
+   ],
+   "closed": [
+    {"name": "read_only", "why": "Gitea ignores it: the key can write wherever its user can. A key that may only read is a deploy key, RepoCreateKey."}
    ]
   },
   "UserCurrentPutFollow": {

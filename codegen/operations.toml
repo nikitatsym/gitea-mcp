@@ -66,6 +66,7 @@ group = "gitea_admin_write"
 
 [AdminCreatePublicKey]
 group = "gitea_admin_write"
+closed.read_only = "Gitea ignores it: the key can write wherever its user can. A key that may only read is a deploy key, RepoCreateKey."
 
 [AdminCreateRepo]
 group = "gitea_admin_write"
@@ -1802,6 +1803,7 @@ group = "gitea_admin_write"
 
 [UserCurrentPostKey]
 group = "gitea_admin_write"
+closed.read_only = "Gitea ignores it: the key can write wherever its user can. A key that may only read is a deploy key, RepoCreateKey."
 
 [UserCurrentPutFollow]
 group = "gitea_write"
