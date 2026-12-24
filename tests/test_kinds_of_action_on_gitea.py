@@ -83,7 +83,7 @@ def test_a_force_push_over_an_existing_branch(agent: AgentSimulator) -> None:
         (WRITE, "RepoCreateFile", {"filepath": "c", "content": "3"}),
         (WRITE, "RepoUpdateFile", {"filepath": "a", "content": "one", "sha": blobs["a"]}),
         (DELETE, "RepoDeleteFile", {"filepath": "b", "sha": blobs["b"]}),
-        (EXECUTE, "RepoApplyDiffPatch", {"content": patch}),
+        (WRITE, "RepoApplyDiffPatch", {"content": patch}),
     ]:
         with pytest.raises(ToolError, match=r"^API 422 .*branch already exists \[name: target\]"):
             agent.op(group, operation, **onto, **params)

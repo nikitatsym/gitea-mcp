@@ -22,7 +22,8 @@ ACCESS = {
     "applications": "OAuth2 applications",
     "collaborators": "collaborators",
     "teams": "teams", "members": "teams",
-    "registration-token": "runner registration",
+    "blocks": "blocked users",
+    "runners": "CI runners",
     "branch_protections": "branch and tag protection", "tag_protections": "branch and tag protection",
     "hooks": "webhooks",
     "push_mirrors": "push mirrors",
@@ -49,8 +50,10 @@ def test_access_and_the_instance_are_managed_in_one_group() -> None:
         for name, path in CHANGED_PATH.items()
         if path.startswith("/admin/") or ACCESS.keys() & {*path.split("/")}
     }
-    # The test of a webhook only sends once more; the forced merge goes past the protection of a branch.
-    expected = managing - {"RepoTestHook"} | {"RepoForceMergePullRequest"}
+    # The test of a webhook only sends once more, and an issue can block another one.
+    others = {"RepoTestHook", "AddIssueBlock", "RemoveIssueBlock"}
+    # The forced merge goes past the protection of a branch.
+    expected = managing - others | {"RepoForceMergePullRequest"}
 
     assert _in("gitea_admin_write") == expected
 
@@ -68,7 +71,7 @@ def test_actions_and_deletions_are_not_among_the_edits() -> None:
 
     assert actions <= _in("gitea_execute")
     assert "RepoChangeAndDeleteFiles" in _in("gitea_delete")
-    assert "RepoChangeFiles" in _in("gitea_write")
+    assert {"RepoChangeFiles", "RepoApplyDiffPatch", "RenameOrg"} <= _in("gitea_write")
 
 
 def _readme_row(group: str) -> str:

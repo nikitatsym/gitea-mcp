@@ -74,7 +74,7 @@ Operations are exposed through meta-tools, one for each kind of action, dispatch
 | `gitea_execute` | Trigger actions with effects beyond an edit | `RepoMergePullRequest`, `ActionsDispatchWorkflow`, `RepoForcePushFiles` |
 | `gitea_delete` | Delete, except for access | `RepoDelete`, `RepoDeleteBranch`, `RepoChangeAndDeleteFiles` |
 | `gitea_admin_read` | Read about the whole instance, with an admin's token | `AdminSearchUsers`, `AdminListRepos` |
-| `gitea_admin_write` | Manage access at every level, granting and revoking it: tokens, keys, OAuth2 applications, collaborators, teams, runner registration, branch and tag protection, git hooks, webhooks, push mirrors, transfers. Administer the instance, with an admin's token | `RepoAddCollaborator`, `CreateRepoWebhook`, `RepoDeleteKey`, `AdminCreateUser` |
+| `gitea_admin_write` | Manage access at every level, granting and revoking it: tokens, keys, OAuth2 applications, collaborators, teams, blocked users, CI runners, branch and tag protection, git hooks, webhooks, push mirrors, transfers. Administer the instance, with an admin's token | `RepoAddCollaborator`, `CreateRepoWebhook`, `RepoDeleteKey`, `AdminCreateUser` |
 
 The groups sort operations; they do not confine an agent. What a call may see and change, Gitea decides
 by the token, and with `gitea_write` alone an agent can change a CI workflow and so run code of its own.

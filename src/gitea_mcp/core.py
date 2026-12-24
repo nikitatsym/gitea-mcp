@@ -45,8 +45,8 @@ gitea_admin_read = server.group(
 gitea_admin_write = server.group(
     "gitea_admin_write",
     "Manage access to Gitea at every level, and administer the instance.\n\n"
-    "Access is granted and revoked here: tokens, keys, OAuth2 applications, collaborators, teams, runner "
-    "registration, branch and tag protection and merging past it, git hooks, webhooks, push mirrors, "
+    "Access is granted and revoked here: tokens, keys, OAuth2 applications, collaborators, teams, blocked "
+    "users, CI runners, branch and tag protection and merging past it, git hooks, webhooks, push mirrors, "
     "transfers of repositories.\n"
     "The instance needs the token of its admin: users, organizations, system webhooks, cron jobs, runners."
     + _USAGE,

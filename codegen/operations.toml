@@ -171,7 +171,7 @@ group = "gitea_admin_write"
 doc = "Delete the currently authenticated token.\n\nEvery later call of this server fails until it gets a new token."
 
 [DeleteOrgRunner]
-group = "gitea_delete"
+group = "gitea_admin_write"
 
 [DeleteOrgSecret]
 group = "gitea_delete"
@@ -187,7 +187,7 @@ doc = "Delete a package.\n\nAll its versions go with it; DeletePackageVersion de
 group = "gitea_delete"
 
 [DeleteRepoRunner]
-group = "gitea_delete"
+group = "gitea_admin_write"
 
 [DeleteRepoSecret]
 group = "gitea_delete"
@@ -196,7 +196,7 @@ group = "gitea_delete"
 group = "gitea_delete"
 
 [DeleteUserRunner]
-group = "gitea_delete"
+group = "gitea_admin_write"
 
 [DeleteUserSecret]
 group = "gitea_delete"
@@ -845,7 +845,7 @@ group = "gitea_admin_write"
 group = "gitea_write"
 
 [OrganizationBlockUser]
-group = "gitea_write"
+group = "gitea_admin_write"
 doc = "Block a user.\n\nIt also ends follows, stars, watches and collaborations between the two; unblocking does not restore them."
 
 [OrganizationCheckUserBlock]
@@ -856,7 +856,7 @@ doc = "Check if a user is blocked by the organization.\n\nSuccess means blocked,
 group = "gitea_read"
 
 [OrganizationUnblockUser]
-group = "gitea_delete"
+group = "gitea_admin_write"
 
 [PinIssue]
 group = "gitea_write"
@@ -866,7 +866,7 @@ group = "gitea_admin_write"
 doc = "Reject a repo transfer.\n\nowner and repo name it under the old owner, who keeps it."
 
 [RenameOrg]
-group = "gitea_execute"
+group = "gitea_write"
 
 [RenderMarkdown]
 group = "gitea_read"
@@ -895,7 +895,7 @@ group = "gitea_admin_write"
 group = "gitea_write"
 
 [RepoApplyDiffPatch]
-group = "gitea_execute"
+group = "gitea_write"
 closed.force_push = "Gitea takes it here and does not act on it; RepoForcePushFiles in gitea_execute overwrites a branch."
 
 [RepoCancelScheduledAutoMerge]
@@ -1480,7 +1480,7 @@ group = "gitea_delete"
 group = "gitea_admin_write"
 
 [UpdateOrgRunner]
-group = "gitea_write"
+group = "gitea_admin_write"
 
 [UpdateOrgSecret]
 group = "gitea_write"
@@ -1489,7 +1489,7 @@ group = "gitea_write"
 group = "gitea_write"
 
 [UpdateRepoRunner]
-group = "gitea_write"
+group = "gitea_admin_write"
 
 [UpdateRepoSecret]
 group = "gitea_write"
@@ -1498,7 +1498,7 @@ group = "gitea_write"
 group = "gitea_write"
 
 [UpdateUserRunner]
-group = "gitea_write"
+group = "gitea_admin_write"
 
 [UpdateUserSecret]
 group = "gitea_write"
@@ -1513,7 +1513,7 @@ group = "gitea_write"
 group = "gitea_write"
 
 [UserBlockUser]
-group = "gitea_write"
+group = "gitea_admin_write"
 
 [UserCheckFollowing]
 group = "gitea_read"
@@ -1753,7 +1753,7 @@ group = "gitea_read"
 doc = "List a user's tracked times in a repo.\n\nGitea deprecates it: use RepoTrackedTimes with user."
 
 [UserUnblockUser]
-group = "gitea_delete"
+group = "gitea_admin_write"
 
 [UserUpdateOAuth2Application]
 group = "gitea_admin_write"

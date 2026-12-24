@@ -2125,8 +2125,8 @@ jobs:
 
     def test_311_block_unblock(self, agent):
         """Agent blocks and unblocks a user."""
-        agent.op("gitea_write", "UserBlockUser", username="testuser2")
-        agent.op("gitea_delete", "UserUnblockUser", username="testuser2")
+        agent.op("gitea_admin_write", "UserBlockUser", username="testuser2")
+        agent.op("gitea_admin_write", "UserUnblockUser", username="testuser2")
 
     def test_312_list_user_heatmap(self, agent):
         """Agent lists user heatmap."""
@@ -2599,7 +2599,7 @@ jobs:
                 owner=self.owner, repo=self.repo_name, runner_id=99999,
             )
         with gitea_error(404):
-            agent.op("gitea_delete", "DeleteRepoRunner",
+            agent.op("gitea_admin_write", "DeleteRepoRunner",
                 owner=self.owner, repo=self.repo_name, runner_id=99999,
             )
 
@@ -2611,7 +2611,7 @@ jobs:
         with gitea_error(404):
             agent.op("gitea_read", "GetOrgRunner", org=self.org_name, runner_id=99999)
         with gitea_error(404):
-            agent.op("gitea_delete", "DeleteOrgRunner", org=self.org_name, runner_id=99999)
+            agent.op("gitea_admin_write", "DeleteOrgRunner", org=self.org_name, runner_id=99999)
 
     def test_392_user_runners(self, agent):
         """Agent lists user runners and creates registration token."""
@@ -2621,7 +2621,7 @@ jobs:
         with gitea_error(404):
             agent.op("gitea_read", "GetUserRunner", runner_id=99999)
         with gitea_error(404):
-            agent.op("gitea_delete", "DeleteUserRunner", runner_id=99999)
+            agent.op("gitea_admin_write", "DeleteUserRunner", runner_id=99999)
 
     def test_393_admin_runners(self, agent):
         """Agent lists admin runners and creates registration token."""

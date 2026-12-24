@@ -549,7 +549,7 @@
    "inputs": []
   },
   "DeleteOrgRunner": {
-   "group": "gitea_delete",
+   "group": "gitea_admin_write",
    "doc": "Delete an org-level runner",
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
@@ -592,7 +592,7 @@
    ]
   },
   "DeleteRepoRunner": {
-   "group": "gitea_delete",
+   "group": "gitea_admin_write",
    "doc": "Delete a repo-level runner",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
@@ -619,7 +619,7 @@
    ]
   },
   "DeleteUserRunner": {
-   "group": "gitea_delete",
+   "group": "gitea_admin_write",
    "doc": "Delete a user-level runner",
    "inputs": [
     {"name": "runner_id", "type": "int", "required": true, "doc": "id of the runner."}
@@ -2489,7 +2489,7 @@
    ]
   },
   "OrganizationBlockUser": {
-   "group": "gitea_write",
+   "group": "gitea_admin_write",
    "doc": "Block a user.\n\nIt also ends follows, stars, watches and collaborations between the two; unblocking does not restore them.",
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
@@ -2515,7 +2515,7 @@
    ]
   },
   "OrganizationUnblockUser": {
-   "group": "gitea_delete",
+   "group": "gitea_admin_write",
    "doc": "Unblock a user",
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
@@ -2540,7 +2540,7 @@
    ]
   },
   "RenameOrg": {
-   "group": "gitea_execute",
+   "group": "gitea_write",
    "doc": "Rename an organization",
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "existing org name."},
@@ -2632,7 +2632,7 @@
    ]
   },
   "RepoApplyDiffPatch": {
-   "group": "gitea_execute",
+   "group": "gitea_write",
    "doc": "Apply diff patch to repository",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
@@ -4555,7 +4555,7 @@
    ]
   },
   "UpdateOrgRunner": {
-   "group": "gitea_write",
+   "group": "gitea_admin_write",
    "doc": "Update an org-level runner",
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
@@ -4585,7 +4585,7 @@
    ]
   },
   "UpdateRepoRunner": {
-   "group": "gitea_write",
+   "group": "gitea_admin_write",
    "doc": "Update a repo-level runner",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
@@ -4618,7 +4618,7 @@
    ]
   },
   "UpdateUserRunner": {
-   "group": "gitea_write",
+   "group": "gitea_admin_write",
    "doc": "Update a user-level runner",
    "inputs": [
     {"name": "runner_id", "type": "int", "required": true, "doc": "id of the runner."},
@@ -4667,7 +4667,7 @@
    ]
   },
   "UserBlockUser": {
-   "group": "gitea_write",
+   "group": "gitea_admin_write",
    "doc": "Block a user",
    "inputs": [
     {"name": "username", "type": "string", "required": true, "doc": "username of the user to block."},
@@ -5256,7 +5256,7 @@
    ]
   },
   "UserUnblockUser": {
-   "group": "gitea_delete",
+   "group": "gitea_admin_write",
    "doc": "Unblock a user",
    "inputs": [
     {"name": "username", "type": "string", "required": true, "doc": "username of the user to unblock."}
