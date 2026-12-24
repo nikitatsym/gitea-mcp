@@ -1,13 +1,20 @@
 """Transfer: a call through the dispatcher sends each value where the spec wants it, and no more.
 
-The calls and the expected requests are built from the spec, without the generated files.
+The calls and the expected requests are built from the spec, without the generated files. Every input
+of a call has a value of its own, so a binding that swaps two of them sends another request. Booleans
+and closed lists have too few values for that: they take turns over the calls of the numbered modes,
+each in an order of its own. test_no_two_inputs_can_change_places checks that this has worked.
 """
 
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
+from collections import Counter, defaultdict
 from collections.abc import Iterator
+from datetime import date, datetime, timedelta, timezone
+from itertools import count
 from typing import Any
 from urllib.parse import quote
 
@@ -18,130 +25,325 @@ from mcp.server.mcpserver.exceptions import ToolError
 from spec import (
     TABLE,
     Input,
-    empty_answer,
     endpoint_of,
     fields_of,
-    is_paged,
+    has_body,
+    has_text_body,
+    inputs_of,
+    list_answer,
     open_inputs,
+    page_defaults,
     resolve,
 )
 
+from gitea_mcp import prepare
 from gitea_mcp.config import set_allow_public
 
-Case = tuple[dict[str, Any], dict[str, Any]]
+Mode = str | int
+"""One of "full", "falsy", "required" for the needed inputs only, "other", see `_together`, or a number.
+
+In the calls 0, 2, 4... the n-th boolean or closed list spells the number n, one digit a call. The
+calls 1, 3, 5... repeat that for the others while the inputs that the rules look at let them in.
+"""
+
+TEXT = "a/b ?&=#%"
+
+# What the server reads before the request, to refuse what Gitea would skip: the ends of the paths
+# under the repository.
+LOOKUPS = {
+    "IssueAddLabel": {"/labels"},
+    "IssueListIssues": {"/labels", "/milestones"},
+    "IssueReplaceLabels": {"/labels"},
+    "RepoCreatePullRequest": {"/labels"},
+    "RepoEdit": {"", "/branches/{default_branch}"},
+    "RepoEditPullRequest": {"/labels"},
+}
 
 
 @pytest.fixture(autouse=True)
-def _public_repos_allowed() -> Iterator[None]:
+def _values_are_not_judged(monkeypatch) -> Iterator[None]:
+    monkeypatch.setattr(prepare, "_BRIEF_MAX", 0)
     set_allow_public(True)
     yield
     set_allow_public(False)
 
 
-def _object(fields: list[Input], mode: str) -> Case:
-    """The object a caller passes and the one Gitea must get."""
-    given, sent = {}, {}
+def _steering(fields: list[Input]) -> dict[str, Any]:
+    """The inputs that rules of others look at, each with the value that lets most of them in."""
+    allowed = Counter(
+        (other, value)
+        for field in fields
+        for other, values in field.only_if.items()
+        if values != "given"
+        for value in values
+    )
+    return {other: value for (other, value), _ in reversed(allowed.most_common())}
+
+
+def _few(schema: dict[str, Any]) -> list[Any]:
+    """The values of a type that has few of them, [] for another one."""
+    target = resolve(schema)[1]
+    return [False, True] if target.get("type") == "boolean" else target.get("enum", [])
+
+
+def _chosen(fields: list[Input], mode: Mode) -> dict[str, Any]:
+    """The value of each boolean and closed list among `fields`."""
+    choices = {field.wire: _few(field.schema) for field in fields if _few(field.schema)}
+    if isinstance(mode, int):
+        digits = {
+            wire: values[n // len(values) ** (mode // 2) % len(values)]
+            for n, (wire, values) in enumerate(choices.items(), 1)
+        }
+        return digits | (_steering(fields) if mode % 2 else {})
+    falsy = {wire: values[0 if values == [False, True] else -1] for wire, values in choices.items()}
+    full = {wire: values[-1] for wire, values in choices.items()}
+    return (falsy if mode == "falsy" else full) | _steering(fields)
+
+
+def _together(fields: list[Input], mode: Mode, chosen: dict[str, Any]) -> list[Input]:
+    """The inputs of a call in this mode that the rules let in side by side.
+
+    Of two that exclude each other, "other" has the one that the other modes leave out.
+    """
+    passed = {field.wire for field in fields if field.required or mode != "required"}
+
+    def met(conditions: dict[str, Any]) -> bool:
+        return all(
+            other in passed and (values == "given" or chosen[other] in values)
+            for other, values in conditions.items()
+        )
+
+    passed |= {field.wire for field in fields if field.needed_if and met(field.needed_if)}
+    passed -= {field.wire for field in fields if not met(field.only_if)}
     for field in fields:
-        if field.required or mode != "required":
-            given[field.name], sent[field.wire] = _value(field.schema, field.encoding, mode)
-    return given, sent
+        if field.wire in passed and field.not_with & passed:
+            passed -= field.not_with if mode == "other" else {field.wire}
+    return [field for field in fields if field.wire in passed]
 
 
-def _value(schema: dict[str, Any], encoding: str | None, mode: str) -> tuple[Any, Any]:
-    _, target = resolve(schema)
-    if "properties" in target:
-        return _object(fields_of(schema), mode)
-    if target["type"] == "array":
-        if mode == "falsy":
-            return [], []
-        given, sent = _value(target["items"], encoding, mode)
-        return [given, given], [sent, sent]
-    if "enum" in target:
-        return (target["enum"][-1],) * 2
-    if target.get("format") == "date-time":
-        return ("2026-01-02T03:04:05+03:00",) * 2
-    falsy = {"string": "", "integer": target.get("minimum", 0), "boolean": False}
-    full = {"string": "a/b ?&=#%", "integer": 7, "boolean": True}
-    value = (falsy if mode == "falsy" else full)[target["type"]]
-    return value, base64.b64encode(value.encode()).decode() if encoding else value
+class _Values:
+    """Values for the inputs of one call: what the caller passes and what Gitea must get."""
+
+    def __init__(self, mode: Mode) -> None:
+        self._mode = mode
+        self._numbers = count(101)
+
+    def of(self, fields: list[Input]) -> Iterator[tuple[Input, Any, Any]]:
+        chosen = _chosen(fields, self._mode)
+        for field in _together(fields, self._mode, chosen):
+            if field.wire in chosen:
+                yield field, chosen[field.wire], chosen[field.wire]
+                continue
+            # Nothing falsy names a thing in a path, and an empty list cannot be sent in a query.
+            is_list = field.schema.get("type") == "array"
+            needed = field.empty or field.every_key or field.place == "path"
+            falsy = self._mode == "falsy" and not (needed or (field.place == "query" and is_list))
+            yield field, *self._value(field.schema, field.encoding, falsy)
+
+    def _value(self, schema: dict[str, Any], encoding: str | None, falsy: bool) -> tuple[Any, Any]:
+        _, target = resolve(schema)
+        if "properties" in target:
+            rows = list(self.of(fields_of(schema)))
+            return {f.name: given for f, given, _ in rows}, {f.wire: sent for f, _, sent in rows}
+        if "anyOf" in target:
+            return self._value(target["anyOf"][0], encoding, falsy)
+        number = next(self._numbers)
+        if target["type"] == "array":
+            items = [] if falsy else [self._value(target["items"], encoding, falsy) for _ in range(2)]
+            return [given for given, _ in items], [sent for _, sent in items]
+        if target["type"] == "object":
+            keys = target.get("propertyNames", {"enum": [f"key{number}"]})["enum"]
+            values = [self._value(target["additionalProperties"], encoding, falsy) for _ in keys]
+            pairs = {} if falsy else dict(zip(keys, values, strict=True))
+            return {k: given for k, (given, _) in pairs.items()}, {k: sent for k, (_, sent) in pairs.items()}
+        if "enum" in target:
+            value = target["enum"][number % len(target["enum"])]
+        elif target.get("format") == "date-time":
+            zone = timezone(timedelta(hours=3))
+            value = (datetime(2026, 1, 2, 3, 4, 5, tzinfo=zone) + timedelta(minutes=number)).isoformat()
+        elif target.get("format") == "date":
+            value = (date(2026, 1, 2) + timedelta(days=number)).isoformat()
+        elif target["type"] == "integer":
+            value = target.get("minimum", 0) if falsy else number
+        else:
+            assert target["type"] == "string"
+            value = "" if falsy else f"{TEXT}{number}"
+        return value, base64.b64encode(value.encode()).decode() if encoding else value
 
 
 def _text(value: Any) -> str:
     return json.dumps(value) if isinstance(value, bool) else str(value)
 
 
-def _call(operation: str, params: dict[str, Any]) -> httpx2.Request:
-    endpoint, requests = endpoint_of(operation), []
+@dataclasses.dataclass
+class Case:
+    """A call and the request that it must make."""
+
+    path: str
+    params: dict[str, Any] = dataclasses.field(default_factory=dict)
+    query: dict[str, list[str]] = dataclasses.field(default_factory=dict)
+    body: dict[str, Any] = dataclasses.field(default_factory=dict)
+    sent: dict[str, Any] = dataclasses.field(default_factory=dict)
+    """What is sent for each input, by the name that the caller knows."""
+
+
+def _case(operation: str, mode: Mode) -> Case:
+    endpoint, row = endpoint_of(operation), TABLE[operation]
+    case = Case(endpoint.path)
+    for field, given, sent in _Values(mode).of(open_inputs(operation)):
+        case.params[field.name], case.sent[field.name] = given, sent
+        if field.place == "path":
+            case.path = case.path.replace(f"{{{field.wire}}}", quote(str(sent), safe=""))
+        elif field.place == "query":
+            case.query[field.wire] = [_text(item) for item in (sent if isinstance(sent, list) else [sent])]
+        else:
+            case.body[field.wire] = sent
+    for field in open_inputs(operation):
+        if field.place == "path" and field.name not in case.params:
+            case.path = case.path.replace(f"/{{{field.wire}}}", "")
+    places = {field.wire: field.place for field in inputs_of(endpoint)}
+    for wire, value in row.get("fixed", {}).items():
+        if places[wire] == "query":
+            case.query[wire] = [value]
+        else:
+            case.body[wire] = json.loads(value)
+    defaults = {name: [str(value)] for name, value in page_defaults(operation).items()}
+    case.query = defaults | case.query
+    if operation == "RepoGetAllCommits" and case.query.get("path", [""]) != [""]:
+        case.query["limit"] = ["50"]  # the size of a page that Gitea serves then
+    if mode == "full":
+        case.params |= {name: extra["default"] for name, extra in row.get("extra", {}).items()}
+    return case
+
+
+def _most_choices(fields: list[Input]) -> int:
+    """How many booleans and closed lists stand side by side, here or in a nested object."""
+    nested = [_most_choices(inner) for field in fields if (inner := _nested(field))]
+    return max([sum(1 for field in fields if _few(field.schema)), *nested])
+
+
+def _nested(field: Input) -> list[Input]:
+    """The fields of the object, or of the objects of the list, that the input takes."""
+    target = resolve(field.schema)[1]
+    schema = target["items"] if target.get("type") == "array" else field.schema
+    return fields_of(schema) if "properties" in resolve(schema)[1] else []
+
+
+def _modes(operation: str) -> list[Mode]:
+    fields = open_inputs(operation)
+    other: list[Mode] = ["other"] if any(field.not_with for field in fields) else []
+    choices = _most_choices(fields)
+    # Enough digits for every number to have a 0 too.
+    digits = (choices + 1).bit_length() if choices else 0
+    return ["full", "falsy", "required", *other, *range(0, 2 * digits, 1 if _steering(fields) else 2)]
+
+
+def _alike(where: str, names: dict[str, Input], objects: list[dict[str, Any]]) -> list[str]:
+    """The inputs that a call could swap without a change in any of the sent `objects`."""
+    same = defaultdict(list)
+    for name in names:
+        same[repr([sent.get(name, ...) for sent in objects])].append(name)
+    problems = [f"{where}: {alike}" for alike in same.values() if len(alike) > 1]
+    for name, field in names.items():
+        if inner := _nested(field):
+            values = [sent[name] for sent in objects if name in sent]
+            rows = [row for value in values for row in (value if isinstance(value, list) else [value])]
+            problems += _alike(f"{where}.{name}", {f.wire: f for f in inner}, rows)
+    return problems
+
+
+@pytest.mark.parametrize("operation", TABLE)
+def test_no_two_inputs_can_change_places(operation: str) -> None:
+    """For any two inputs, a call of test_values_reach_their_places sends different values."""
+    sent = [_case(operation, mode).sent for mode in _modes(operation)]
+    problems = _alike(operation, {field.name: field for field in open_inputs(operation)}, sent)
+
+    assert not problems, "\n".join(problems)
+
+
+def _found(end: str, params: dict[str, Any]) -> Any:
+    """Gitea's answer to a lookup, in which the values of the call exist."""
+    if end not in ("/labels", "/milestones"):
+        return {"mirror": True, "empty": False}
+    asked = params[end[1:]]
+    names = asked.split(",") if isinstance(asked, str) else asked
+    return [{"id": name, "name": str(name), "title": name, "exclusive": False} for name in names]
+
+
+def _call(
+    operation: str, params: dict[str, Any], method: str, path: str
+) -> tuple[httpx2.Request, set[str]]:
+    """The request for `method` and `path` that the call makes, and the lookups beside it."""
+    requests: list[httpx2.Request] = []
+    lookups: set[str] = set()
     # The spec declares one entry, but Gitea answers for a directory with a list.
-    answer = [] if operation == "RepoGetDirContents" else empty_answer(endpoint)
+    answer = [] if operation == "RepoGetDirContents" else list_answer(operation, [], truncated=False)
 
     def handler(request: httpx2.Request) -> httpx2.Response:
-        requests.append(request)
-        return httpx2.Response(200, json=answer)
+        asked = request.url.raw_path.decode().partition("?")[0]
+        if (request.method, asked) == (method, path):
+            requests.append(request)
+            return httpx2.Response(200, json=answer)
+        assert request.method == "GET", f"{request.method} {asked} instead of {method} {path}"
+        repo = "/".join(path.split("/")[:6])
+        assert asked.startswith(repo), f"GET {asked} instead of {method} {path}"
+        lookups.add(asked.removeprefix(repo))
+        found = _found(asked.removeprefix(repo), params)
+        return httpx2.Response(200, json=found, headers={"X-Total-Count": str(len(found))})
 
     with agent_session(mock_client(handler)) as agent:
         agent.text(TABLE[operation]["group"], operation, **params)
-    (request,) = requests
-    return request
+    # Gitea does not tell where such a list ends, so a few pages past an empty one are read too.
+    looks_ahead = TABLE[operation].get("end") == "unknown" and "page" not in params
+    assert len(requests) == (3 if looks_ahead else 1)
+    return requests[0], lookups
 
 
-@pytest.mark.parametrize("mode", ["full", "falsy", "required"])
-@pytest.mark.parametrize("operation", TABLE)
-def test_values_reach_their_places(operation: str, mode: str) -> None:
-    endpoint = endpoint_of(operation)
-    params: dict[str, Any] = {}
-    path, query, body = endpoint.path, {}, {}
-    for field in open_inputs(operation):
-        if not field.required and mode == "required":
-            continue
-        # Nothing falsy names a thing in a path, and an empty list cannot be sent in a query.
-        many = field.schema.get("type") == "array"
-        own_mode = "full" if field.place == "path" or (field.place == "query" and many) else mode
-        given, sent = _value(field.schema, field.encoding, own_mode)
-        params[field.name] = given
-        if field.place == "path":
-            path = path.replace(f"{{{field.wire}}}", quote(str(sent), safe=""))
-        elif field.place == "query":
-            query[field.wire] = [_text(item) for item in (sent if many else [sent])]
-        else:
-            body[field.wire] = sent
-    row = TABLE[operation]
-    body |= {wire: json.loads(value) for wire, value in row.get("fixed", {}).items()}
-    if mode == "full":
-        params |= {name: extra["default"] for name, extra in row.get("extra", {}).items()}
-    if is_paged(endpoint) and "page" not in params:
-        query = {"limit": [str(row.get("page_size", 50))], "page": ["1"]}
+@pytest.mark.parametrize(
+    ("operation", "mode"), [(operation, mode) for operation in TABLE for mode in _modes(operation)]
+)
+def test_values_reach_their_places(operation: str, mode: Mode) -> None:
+    endpoint, case = endpoint_of(operation), _case(operation, mode)
 
-    request = _call(operation, params)
+    request, lookups = _call(operation, case.params, endpoint.method, f"/api/v1{case.path}")
 
-    assert request.method == endpoint.method
-    assert request.url.raw_path.decode().partition("?")[0] == f"/api/v1{path}"
-    assert {name: request.url.params.get_list(name) for name in request.url.params} == query
-    has_body = any(p["in"] == "body" for p in endpoint.raw.get("parameters", []))
-    assert (json.loads(request.content) if request.content else None) == (body if has_body else None)
-
-
-@pytest.fixture(scope="module")
-def offline() -> Iterator[AgentSimulator]:
-    def refuse(request: httpx2.Request) -> httpx2.Response:
-        raise AssertionError(f"a refused call reached Gitea: {request.url}")
-
-    with agent_session(mock_client(refuse)) as agent:
-        yield agent
+    names = {name: quote(value, safe="") for name, value in case.params.items() if isinstance(value, str)}
+    asked = {end.format_map(defaultdict(str, names)) for end in LOOKUPS.get(operation, ())}
+    assert lookups == asked if mode == "full" else lookups <= asked
+    assert {name: request.url.params.get_list(name) for name in request.url.params} == case.query
+    if has_text_body(endpoint):
+        assert request.headers["content-type"] == "text/plain"
+        assert request.content.decode() == case.body["body"]
+    else:
+        sent = json.loads(request.content) if request.content else None
+        assert sent == (case.body if has_body(endpoint) else None)
 
 
 @pytest.mark.parametrize("operation", TABLE)
 def test_null_is_refused_unless_gitea_gives_it_a_meaning(
     offline: AgentSimulator, operation: str
 ) -> None:
-    fields = open_inputs(operation)
-    params, _ = _object(fields, "required")
-    for field in fields:
+    params = _case(operation, "required").params
+    for field in open_inputs(operation):
         if not field.nullable:
-            with pytest.raises(ToolError, match=rf"- {field.name} - Input should be"):
+            # mcp-plinth reads "...Token: -" in the message as a credential and hides the dash.
+            with pytest.raises(ToolError, match=rf"(-|<redacted>) {field.name}(\.\S+)* - Input should be"):
                 offline.text(TABLE[operation]["group"], operation, **params | {field.name: None})
 
 
 def test_an_empty_list_in_a_query_is_refused(offline: AgentSimulator) -> None:
     with pytest.raises(ToolError, match="labels: an empty list cannot be sent; omit it"):
         offline.text("gitea_read", "RepoListPullRequests", owner="me", repo="proj", labels=[])
+
+
+def test_an_omitted_last_segment_of_a_path_is_left_out() -> None:
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(200, json={})
+
+    with agent_session(mock_client(handler)) as agent:
+        agent.text("gitea_read", "RepoGetContentsExt", owner="me", repo="proj")
+
+    assert [r.url.path for r in requests] == ["/api/v1/repos/me/proj/contents-ext"]

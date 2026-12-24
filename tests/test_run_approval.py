@@ -35,8 +35,8 @@ jobs:
 """
 
 
-def _ok(agent: AgentSimulator, op: str, **params: Any) -> None:
-    assert agent.call(op, **params) == {"status": "ok"}
+def _ok(agent: AgentSimulator, group: str, op: str, **params: Any) -> None:
+    assert agent.op(group, op, **params) == {"status": "ok"}
 
 
 def _post_as(token: str, path: str, payload: dict) -> dict:
@@ -52,10 +52,10 @@ def _post_as(token: str, path: str, payload: dict) -> dict:
 
 
 def _drop_leftovers(agent: AgentSimulator) -> None:
-    if any(u["login"] == FORKER for u in agent.call("search_users", query=FORKER)):
-        _ok(agent, "admin_delete_user", username=FORKER, purge=True)
+    if any(u["login"] == FORKER for u in agent.op("gitea_read", "UserSearch", q=FORKER)):
+        _ok(agent, "gitea_admin_write", "AdminDeleteUser", username=FORKER, purge=True)
     if any(r["full_name"] == f"{ADMIN_USER}/{BASE}" for r in agent.op("gitea_read", "RepoSearch", q=BASE)):
-        _ok(agent, "delete_repo", owner=ADMIN_USER, repo=BASE)
+        _ok(agent, "gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=BASE)
 
 
 @pytest.fixture(scope="module")
@@ -71,19 +71,19 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
             must_change_password=False,
         )
         # purge also removes the fork.
-        cleanup.callback(_ok, agent, "admin_delete_user", username=FORKER, purge=True)
-        token = agent.call(
-            "create_user_access_token",
+        cleanup.callback(_ok, agent, "gitea_admin_write", "AdminDeleteUser", username=FORKER, purge=True)
+        token = agent.op(
+            "gitea_admin_write", "CreateUserAccessToken",
             name=f"{PREFIX}-token",
             scopes=["all"],
             username=FORKER,
             password=FORKER_PASSWORD,
         )["sha1"]
 
-        agent.call(
-            "create_repo", name=BASE, private=False, auto_init=True, default_branch="main",
+        agent.op(
+            "gitea_write", "CreateCurrentUserRepo", name=BASE, private=False, auto_init=True, default_branch="main",
         )
-        cleanup.callback(_ok, agent, "delete_repo", owner=ADMIN_USER, repo=BASE)
+        cleanup.callback(_ok, agent, "gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=BASE)
         agent.op(
             "gitea_write", "RepoCreateFile",
             owner=ADMIN_USER,
@@ -109,7 +109,7 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
 
         deadline = time.monotonic() + 30.0
         while time.monotonic() < deadline:
-            runs = agent.op("gitea_read", "GetWorkflowRuns", owner=ADMIN_USER, repo=BASE)
+            runs = agent.op("gitea_read", "GetWorkflowRuns", owner=ADMIN_USER, repo=BASE)["items"]
             if runs:
                 yield runs[0]
                 return
@@ -120,16 +120,16 @@ def held_run(agent: AgentSimulator) -> Iterator[dict]:
 def test_approval_releases_a_held_fork_run(agent: AgentSimulator, held_run: dict) -> None:
     run_id = held_run["id"]
     assert (held_run["event"], held_run["status"]) == ("pull_request", "waiting")
-    jobs = agent.call("list_workflow_run_jobs", owner=ADMIN_USER, repo=BASE, run_id=run_id)
+    jobs = agent.op("gitea_read", "ListWorkflowRunJobs", owner=ADMIN_USER, repo=BASE, run=run_id)
     assert [j["status"] for j in jobs] == ["waiting"]
 
-    approved = agent.call("approve_workflow_run", owner=ADMIN_USER, repo=BASE, run_id=run_id)
+    approved = agent.op("gitea_execute", "ApproveWorkflowRun", owner=ADMIN_USER, repo=BASE, run=run_id)
     assert (approved["id"], approved["status"]) == (run_id, "queued")
-    assert agent.call(
-        "get_workflow_run", owner=ADMIN_USER, repo=BASE, run_id=run_id
+    assert agent.op(
+        "gitea_read", "GetWorkflowRun", owner=ADMIN_USER, repo=BASE, run=run_id
     )["status"] == "queued"
-    jobs = agent.call("list_workflow_run_jobs", owner=ADMIN_USER, repo=BASE, run_id=run_id)
+    jobs = agent.op("gitea_read", "ListWorkflowRunJobs", owner=ADMIN_USER, repo=BASE, run=run_id)
     assert [j["status"] for j in jobs] == ["queued"]
 
-    again = agent.call("approve_workflow_run", owner=ADMIN_USER, repo=BASE, run_id=run_id)
+    again = agent.op("gitea_execute", "ApproveWorkflowRun", owner=ADMIN_USER, repo=BASE, run=run_id)
     assert (again["id"], again["status"]) == (run_id, "queued")

@@ -219,10 +219,10 @@ def _assert_marker_search(
     `baseline` is the wider keyword that must return both hits, so a search
     that matches everything or nothing fails here.
     """
-    both = {"query": baseline}
+    both = {"q": baseline}
     for (query, keeps), (_, drops) in ((first, second), (second, first)):
         _assert_filter(
-            fetch, {"query": query}, keeps=keeps, drops=drops, baseline=both
+            fetch, {"q": query}, keeps=keeps, drops=drops, baseline=both
         )
 
 
@@ -238,8 +238,8 @@ def _pr_numbers(agent: AgentSimulator, **params) -> list[int]:
 def _milestone_titles(agent: AgentSimulator, **params) -> list[str]:
     return [
         m["title"]
-        for m in agent.call(
-            "list_milestones", owner=ADMIN_USER, repo=PULLS_REPO, **params
+        for m in agent.op(
+            "gitea_read", "IssueGetMilestonesList", owner=ADMIN_USER, repo=PULLS_REPO, **params
         )
     ]
 
@@ -252,7 +252,7 @@ def _note_ids(agent: AgentSimulator, **params) -> list[int]:
     """
     return [
         n["id"]
-        for n in agent.call("list_notifications", **params)
+        for n in agent.op("gitea_read", "NotifyGetList", **params)
         if n["repo"] == f"{ADMIN_USER}/{NOTIFY_REPO}"
     ]
 
@@ -260,20 +260,20 @@ def _note_ids(agent: AgentSimulator, **params) -> list[int]:
 def _repo_note_ids(agent: AgentSimulator, **params) -> list[int]:
     return [
         n["id"]
-        for n in agent.call(
-            "list_repo_notifications", owner=ADMIN_USER, repo=NOTIFY_REPO, **params
+        for n in agent.op(
+            "gitea_read", "NotifyGetRepoList", owner=ADMIN_USER, repo=NOTIFY_REPO, **params
         )
     ]
 
 
 def _package_names(agent: AgentSimulator, **params) -> list[str]:
-    return [p["name"] for p in agent.call("list_packages", owner=ALPHA, **params)]
+    return [p["name"] for p in agent.op("gitea_read", "ListPackages", owner=ALPHA, **params)]
 
 
 def _user_logins(agent: AgentSimulator, **params) -> list[str]:
     return [
         u["login"]
-        for u in agent.call("search_users", **params)
+        for u in agent.op("gitea_read", "UserSearch", **params)
         if u["login"].startswith(PREFIX)
     ]
 
@@ -281,15 +281,13 @@ def _user_logins(agent: AgentSimulator, **params) -> list[str]:
 def _emails(agent: AgentSimulator, **params) -> list[str]:
     return [
         e["email"]
-        for e in agent.call("admin_search_emails", **params)
+        for e in agent.op("gitea_admin_read", "AdminSearchEmails", **params)
         if e["email"].endswith(EMAIL_DOMAIN)
     ]
 
 
 def _topic_names(agent: AgentSimulator, **params) -> list[str]:
-    result = agent.call("search_topics", **params)
-    topics = result.get("topics") if isinstance(result, dict) else result
-    return [t["topic_name"] for t in topics or []]
+    return [t["topic_name"] for t in agent.op("gitea_read", "TopicSearch", **params)]
 
 
 def _wait_for_notifications(
@@ -316,8 +314,8 @@ def _wait_for_notifications(
 
 
 def _repo_notifications(agent: AgentSimulator) -> list[dict]:
-    return agent.call(
-        "list_repo_notifications", owner=ADMIN_USER, repo=NOTIFY_REPO, all=True
+    return agent.op(
+        "gitea_read", "NotifyGetRepoList", owner=ADMIN_USER, repo=NOTIFY_REPO, all=True
     )
 
 
@@ -325,14 +323,14 @@ def _repo_notifications(agent: AgentSimulator) -> list[dict]:
 
 
 def _drop_user(agent: AgentSimulator, username: str) -> None:
-    if any(u["login"] == username for u in agent.call("search_users", query=username)):
+    if any(u["login"] == username for u in agent.op("gitea_read", "UserSearch", q=username)):
         agent.op("gitea_admin_write", "AdminDeleteUser", username=username, purge=True)
 
 
 def _drop_repo(agent: AgentSimulator, name: str) -> None:
     full_name = f"{ADMIN_USER}/{name}"
     if any(r["full_name"] == full_name for r in agent.op("gitea_read", "RepoSearch", q=name)):
-        agent.call("delete_repo", owner=ADMIN_USER, repo=name)
+        agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=name)
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -354,8 +352,8 @@ def alpha_token(agent: AgentSimulator) -> Iterator[str]:
             password=USER_PASSWORD,
             must_change_password=False,
         )
-    token = agent.call(
-        "create_user_access_token",
+    token = agent.op(
+        "gitea_admin_write", "CreateUserAccessToken",
         name=f"{PREFIX}-token",
         scopes=["all"],
         username=ALPHA,
@@ -386,8 +384,8 @@ class _Pulls:
 def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
     """A repo with three PRs, two milestones and two labels."""
     _drop_repo(agent, PULLS_REPO)
-    agent.call(
-        "create_repo",
+    agent.op(
+        "gitea_write", "CreateCurrentUserRepo",
         name=PULLS_REPO,
         description="fsem-misc pull request filter fixtures",
         private=True,
@@ -418,44 +416,44 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
             body=f"<brief>{PREFIX} {tag} pull request</brief>",
         )["number"]
 
-    milestone_open = agent.call(
-        "create_milestone", owner=ADMIN_USER, repo=PULLS_REPO, title=f"{PREFIX}-open"
+    milestone_open = agent.op(
+        "gitea_write", "IssueCreateMilestone", owner=ADMIN_USER, repo=PULLS_REPO, title=f"{PREFIX}-open"
     )
-    milestone_closed = agent.call(
-        "create_milestone", owner=ADMIN_USER, repo=PULLS_REPO, title=f"{PREFIX}-closed"
+    milestone_closed = agent.op(
+        "gitea_write", "IssueCreateMilestone", owner=ADMIN_USER, repo=PULLS_REPO, title=f"{PREFIX}-closed"
     )
-    agent.call(
-        "edit_milestone",
+    agent.op(
+        "gitea_write", "IssueEditMilestone",
         owner=ADMIN_USER,
         repo=PULLS_REPO,
-        milestone_id=milestone_closed["id"],
+        id=str(milestone_closed["id"]),
         state="closed",
     )
-    label = agent.call(
-        "create_repo_label",
+    label = agent.op(
+        "gitea_write", "IssueCreateLabel",
         owner=ADMIN_USER,
         repo=PULLS_REPO,
         name=f"{PREFIX}-label",
         color="#00ff00",
     )
-    other_label = agent.call(
-        "create_repo_label",
+    other_label = agent.op(
+        "gitea_write", "IssueCreateLabel",
         owner=ADMIN_USER,
         repo=PULLS_REPO,
         name=f"{PREFIX}-other-label",
         color="#ff0000",
     )
 
-    agent.call(
-        "edit_pull_request",
+    agent.op(
+        "gitea_write", "RepoEditPullRequest",
         owner=ADMIN_USER,
         repo=PULLS_REPO,
         index=numbers["match"],
         milestone=milestone_open["id"],
         labels=[label["id"]],
     )
-    agent.call(
-        "edit_pull_request",
+    agent.op(
+        "gitea_write", "RepoEditPullRequest",
         owner=ADMIN_USER,
         repo=PULLS_REPO,
         index=numbers["closed"],
@@ -465,8 +463,8 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
     # Detaching a topic (or dropping the repo) leaves the global topic row
     # behind at repo_count=0 — Gitea has no API or cron that removes it. Left
     # as is: the instance is disposable and `npm run gitea:down` wipes it.
-    agent.call("add_repo_topic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_MATCH)
-    agent.call("add_repo_topic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_CONTROL)
+    agent.op("gitea_write", "RepoAddTopic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_MATCH)
+    agent.op("gitea_write", "RepoAddTopic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_CONTROL)
 
     yield _Pulls(
         match=numbers["match"],
@@ -480,10 +478,10 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
     )
 
     for topic in (TOPIC_MATCH, TOPIC_CONTROL):
-        agent.call(
-            "delete_repo_topic", owner=ADMIN_USER, repo=PULLS_REPO, topic=topic
+        agent.op(
+            "gitea_delete", "RepoDeleteTopic", owner=ADMIN_USER, repo=PULLS_REPO, topic=topic
         )
-    agent.call("delete_repo", owner=ADMIN_USER, repo=PULLS_REPO)
+    agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=PULLS_REPO)
 
 
 @dataclass(frozen=True)
@@ -505,16 +503,16 @@ def notifications(agent: AgentSimulator, alpha_token: str) -> Iterator[_Notifica
     while the PR thread gives subject-type its non-matching side.
     """
     _drop_repo(agent, NOTIFY_REPO)
-    agent.call(
-        "create_repo",
+    agent.op(
+        "gitea_write", "CreateCurrentUserRepo",
         name=NOTIFY_REPO,
         description="fsem-misc notification fixtures",
         private=True,
         auto_init=True,
         default_branch="main",
     )
-    agent.call(
-        "add_repo_collaborator",
+    agent.op(
+        "gitea_admin_write", "RepoAddCollaborator",
         owner=ADMIN_USER,
         repo=NOTIFY_REPO,
         collaborator=ALPHA,
@@ -522,7 +520,7 @@ def notifications(agent: AgentSimulator, alpha_token: str) -> Iterator[_Notifica
     )
     # Notifications reach repo watchers; assert the subscription instead of
     # trusting Gitea's auto-watch-on-create default.
-    agent.call("watch_repo", owner=ADMIN_USER, repo=NOTIFY_REPO)
+    agent.op("gitea_write", "UserCurrentPutSubscription", owner=ADMIN_USER, repo=NOTIFY_REPO)
 
     for tag in ("read", "unread"):
         _api_post_as(
@@ -571,11 +569,11 @@ def notifications(agent: AgentSimulator, alpha_token: str) -> Iterator[_Notifica
     assert len(pull_ids) == 1, f"expected one pull request thread, got {threads}"
 
     read, unread = issue_ids
-    agent.call("mark_notification_read", thread_id=read)
+    agent.op("gitea_write", "NotifyReadThread", id=read)
 
     yield _Notifications(read=read, unread=unread, pull=pull_ids[0])
 
-    agent.call("delete_repo", owner=ADMIN_USER, repo=NOTIFY_REPO)
+    agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=NOTIFY_REPO)
 
 
 @pytest.fixture(scope="module")
@@ -594,15 +592,15 @@ def packages(agent: AgentSimulator, alpha_token: str) -> Iterator[tuple[str, ...
     yield PACKAGE_NAMES
 
     for name in PACKAGE_NAMES:
-        agent.call(
-            "delete_package",
+        agent.op(
+            "gitea_delete", "DeletePackageVersion",
             owner=ALPHA,
             type="generic",
             name=name,
             version=PACKAGE_VERSION,
         )
-    agent.call(
-        "delete_package",
+    agent.op(
+        "gitea_delete", "DeletePackageVersion",
         owner=ALPHA,
         type="npm",
         name=NPM_PACKAGE,

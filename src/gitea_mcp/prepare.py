@@ -5,13 +5,9 @@ See build_payload for request payload omission.
 
 import os
 import re
-from typing import Literal
+from collections.abc import Collection
 
-from .config import allow_public
-
-# Callers annotate the parameter with the same literal set, so returning a bare
-# `str` here would widen it back out at every assignment site.
-Visibility = Literal["public", "limited", "private"] | None
+from mcp.server.mcpserver.exceptions import ToolError
 
 _BRIEF_MAX = int(os.environ.get("MCP_GITEA_BRIEF_MAX", "100"))
 
@@ -27,38 +23,20 @@ def _extract_brief(body: str | None) -> str | None:
 
 
 def validate_brief(body: str | None) -> None:
-    """Raise ValueError if brief requirement is on and body lacks a valid <brief> tag."""
+    """Raise ToolError if brief requirement is on and body lacks a valid <brief> tag."""
     if _BRIEF_MAX == 0:
         return
     if not body or not _BRIEF_RE.search(body):
-        raise ValueError(
+        raise ToolError(
             "body must contain a <brief>one-line summary</brief> tag. "
             "Add it at the top of the body text."
         )
     brief = _extract_brief(body)
     if brief and len(brief) > _BRIEF_MAX:
-        raise ValueError(
+        raise ToolError(
             f"<brief> too long: {len(brief)} chars, max {_BRIEF_MAX}. "
             "Keep it to a concise one-liner."
         )
-
-
-def enforce_private(private: bool | None) -> bool | None:
-    """Block non-private repos unless --allow-public was passed."""
-    if not allow_public() and private is not True:
-        raise ValueError(
-            "Public repos not allowed. Set private=true explicitly."
-        )
-    return private
-
-
-def enforce_visibility(visibility: Visibility) -> Visibility:
-    """Block non-private orgs unless --allow-public was passed."""
-    if not allow_public() and visibility != "private":
-        raise ValueError(
-            "Public orgs not allowed. Set visibility='private' explicitly."
-        )
-    return visibility
 
 
 def unwrap_response(data):
@@ -69,6 +47,16 @@ def unwrap_response(data):
     if isinstance(data, dict) and "ok" in data and "data" in data:
         data = data["data"]
     return data
+
+
+def files_answer(found: list, values: dict) -> dict:
+    """What Gitea has read of `values["files"]`, and the params to get the rest.
+
+    It stops at a number of files or a size without telling, but keeps the order and answers null
+    for a file it cannot read, so the length of the answer tells where it stopped.
+    """
+    rest = values.get("files", [])[len(found):]
+    return {"items": found} | ({"next": values | {"files": rest}} if rest else {})
 
 
 def build_payload(
@@ -104,9 +92,13 @@ def build_payload(
 # ── Slim functions ───────────────────────────────────────────────────────────
 
 
-def _slim_issue(issue: dict) -> dict:
+def _repo_of(row: dict) -> dict:
+    return {"repo": row["repository"]["full_name"] if row.get("repository") else None}
+
+
+def _slim_issue(issue: dict, repo: bool) -> dict:
     """Strip an issue/PR to essential fields for list views."""
-    return {
+    return (_repo_of(issue) if repo else {}) | {
         "number": issue.get("number"),
         "title": issue.get("title"),
         "state": issue.get("state"),
@@ -117,10 +109,10 @@ def _slim_issue(issue: dict) -> dict:
     }
 
 
-def slim_issues(data) -> list:
-    """Apply _slim_issue to a list of issues/PRs."""
+def slim_issues(data, repo: bool = False) -> list:
+    """Apply _slim_issue to a list of issues/PRs; `repo` adds the repository of each."""
     if isinstance(data, list):
-        return [_slim_issue(i) for i in data]
+        return [_slim_issue(i, repo) for i in data]
     return data
 
 
@@ -142,6 +134,18 @@ def _slim_repo(repo: dict) -> dict:
 def slim_repos(data) -> list:
     if isinstance(data, list):
         return [_slim_repo(r) for r in data]
+    return data
+
+
+def _slim_release(release: dict) -> dict:
+    """Strip a release to essential fields for list views."""
+    keys = ("id", "tag_name", "name", "draft", "prerelease", "published_at")
+    return {key: release.get(key) for key in keys}
+
+
+def slim_releases(data) -> list:
+    if isinstance(data, list):
+        return [_slim_release(r) for r in data]
     return data
 
 
@@ -181,33 +185,39 @@ def slim_comments(data) -> list:
     return data
 
 
-def _slim_commit(c: dict) -> dict:
-    """Strip a commit to essential fields."""
+def _slim_commit(c: dict, asked: Collection[str]) -> dict:
+    """Strip a commit to essential fields and what the caller has asked for."""
     commit = c.get("commit", {})
+    details = {
+        "stat": ("stats", c.get("stats")),
+        "files": ("files", c.get("files")),
+        "verification": ("verification", commit.get("verification")),
+    }
     return {
-        "sha": c.get("sha", "")[:12],
+        "sha": c.get("sha"),
         "message": commit.get("message", "").split("\n")[0],
         "author": commit.get("author", {}).get("name"),
         "date": commit.get("author", {}).get("date"),
-    }
+    } | dict(detail for name, detail in details.items() if name in asked)
 
 
-def slim_commits(data) -> list:
+def slim_commits(data, asked: Collection[str] = ()) -> list:
+    """`asked` names the inputs of the operation that add something to a commit."""
     if isinstance(data, list):
-        return [_slim_commit(c) for c in data]
+        return [_slim_commit(c, asked) for c in data]
     return data
 
 
-def slim_workflow_run(run: dict) -> dict:
+def slim_workflow_run(run: dict, repo: bool = False) -> dict:
     """Strip a workflow run to essential fields."""
-    return {
+    return (_repo_of(run) if repo else {}) | {
         "id": run.get("id"),
         "display_title": run.get("display_title"),
         "status": run.get("status"),
         "conclusion": run.get("conclusion"),
         "event": run.get("event"),
         "head_branch": run.get("head_branch"),
-        "head_sha": (run.get("head_sha") or "")[:12],
+        "head_sha": run.get("head_sha"),
         "run_number": run.get("run_number"),
         "path": run.get("path"),
         "started_at": run.get("started_at"),
@@ -215,17 +225,18 @@ def slim_workflow_run(run: dict) -> dict:
     }
 
 
-def slim_workflow_runs(data):
+def slim_workflow_runs(data, repo: bool = False):
     if isinstance(data, dict) and "workflow_runs" in data:
-        return [slim_workflow_run(r) for r in data["workflow_runs"]]
+        return [slim_workflow_run(r, repo) for r in data["workflow_runs"]]
     if isinstance(data, list):
-        return [slim_workflow_run(r) for r in data]
+        return [slim_workflow_run(r, repo) for r in data]
     return data
 
 
-def slim_job(job: dict) -> dict:
+def slim_job(job: dict, repo: bool = False) -> dict:
     """Strip a workflow job to essential fields."""
-    return {
+    # A job does not name its repository, but its run_url leads through it.
+    return ({"run_url": job.get("run_url")} if repo else {}) | {
         "id": job.get("id"),
         "name": job.get("name"),
         "status": job.get("status"),
@@ -240,9 +251,9 @@ def slim_job(job: dict) -> dict:
     }
 
 
-def slim_jobs(data):
+def slim_jobs(data, repo: bool = False):
     if isinstance(data, dict) and "jobs" in data:
-        return [slim_job(j) for j in data["jobs"]]
+        return [slim_job(j, repo) for j in data["jobs"]]
     if isinstance(data, list):
-        return [slim_job(j) for j in data]
+        return [slim_job(j, repo) for j in data]
     return data

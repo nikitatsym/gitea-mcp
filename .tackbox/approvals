@@ -1,7 +1,3 @@
 scripts/bootstrap.py#existing_token_works: no-report: an unusable cached token just means the caller mints a fresh one
 scripts/bootstrap.py#main: no-report: top-level CLI failure report - stderr message plus exit code 1
 scripts/bootstrap.py#wait_for_ready: no-report: container not up yet is expected; last error goes into the TimeoutError
-src/gitea_mcp/tools.py#create_org_repo: dup-ok: the deprecated twin is the same handler under Gitea's old singular path
-src/gitea_mcp/tools.py#create_org_repo_deprecated: dup-ok: same handler as create_org_repo; the legacy route stays reachable
-src/gitea_mcp/tools.py#list_org_workflow_runs: dup-ok: the user-scoped twin filters runs identically; one MCP tool per
-src/gitea_mcp/tools.py#list_user_workflow_runs: dup-ok: the org-scoped twin filters runs identically, minus `org`; a tool

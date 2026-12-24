@@ -14,29 +14,40 @@ operation='<OpName>', params={...} calls it; unknown and mistyped params are err
 server = Server("gitea", settings=Settings, client=GiteaClient)
 get_client = server.get_client
 
-# A group is a kind of effect, not an HTTP verb, so that access can be granted by group.
+# A group is the kind of action, not the HTTP verb. What a call may see and do, Gitea decides by the token.
 gitea_read = server.group(
     "gitea_read",
-    "Read from Gitea; changes nothing.\n\n"
+    "Read from Gitea whatever the token of this server can see, private repositories too; changes nothing.\n\n"
     "To wait for CI, call $WorkflowRunsWait with the run or the pushed commit instead of polling."
     + _USAGE,
 )
 gitea_write = server.group(
-    "gitea_write", "Create and update things in Gitea: issues, pull requests, files, repositories." + _USAGE
+    "gitea_write",
+    "Create and update things in Gitea: issues, pull requests, files, repositories.\n\n"
+    "Access, such as keys, teams, webhooks and branch protection, is managed in gitea_admin_write."
+    + _USAGE,
 )
 gitea_execute = server.group(
     "gitea_execute",
-    "Trigger actions in Gitea with effects beyond an edit: merge pull requests, run and cancel workflows, sync mirrors."
-    + _USAGE,
+    "Trigger actions in Gitea with effects beyond an edit: merge pull requests, update and overwrite "
+    "branches, run and cancel workflows, sync mirrors, test webhooks." + _USAGE,
 )
-gitea_delete = server.group("gitea_delete", "Delete things in Gitea." + _USAGE)
+gitea_delete = server.group(
+    "gitea_delete", "Delete things in Gitea.\n\nAccess is revoked in gitea_admin_write." + _USAGE
+)
 gitea_admin_read = server.group(
-    "gitea_admin_read", "Read what only an instance admin sees in Gitea." + _USAGE
+    "gitea_admin_read",
+    "Read about the whole Gitea instance: users, organizations, system webhooks, cron jobs, runners. "
+    "Needs the token of an instance admin." + _USAGE,
 )
-# Admin actions stay here rather than in gitea_execute: the admin boundary matters more.
+# It also has the actions and the deletions of its field: managing access matters more than how it is done.
 gitea_admin_write = server.group(
     "gitea_admin_write",
-    "Change what only an instance admin may in Gitea: users, organizations, cron jobs, runners; includes deletion."
+    "Manage access to Gitea at every level, and administer the instance.\n\n"
+    "Access is granted and revoked here: tokens, keys, OAuth2 applications, collaborators, teams, runner "
+    "registration, branch and tag protection and merging past it, git hooks, webhooks, push mirrors, "
+    "transfers of repositories.\n"
+    "The instance needs the token of its admin: users, organizations, system webhooks, cron jobs, runners."
     + _USAGE,
 )
 

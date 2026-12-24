@@ -75,17 +75,17 @@ def _drop_leftovers(agent: AgentSimulator) -> None:
     is ever swallowed. Only this module's own prefixed names are touched.
     """
     own_repos = {
-        repo["full_name"] for repo in agent.call("list_user_repos", username=ADMIN_USER)
+        repo["full_name"] for repo in agent.op("gitea_read", "UserListRepos", username=ADMIN_USER)
     }
     if f"{ADMIN_USER}/{REPO}" in own_repos:
-        agent.call("delete_repo", owner=ADMIN_USER, repo=REPO)
+        agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=REPO)
 
-    if ORG not in {org["username"] for org in agent.call("list_orgs")}:
+    if ORG not in {org["username"] for org in agent.op("gitea_read", "OrgListCurrentUserOrgs")}:
         return
-    org_repos = {repo["full_name"] for repo in agent.call("list_org_repos", org=ORG)}
+    org_repos = {repo["full_name"] for repo in agent.op("gitea_read", "OrgListRepos", org=ORG)}
     if f"{ORG}/{ORG_REPO}" in org_repos:
-        agent.call("delete_repo", owner=ORG, repo=ORG_REPO)
-    agent.call("delete_org", org=ORG)
+        agent.op("gitea_delete", "RepoDelete", owner=ORG, repo=ORG_REPO)
+    agent.op("gitea_delete", "OrgDelete", org=ORG)
 
 
 def _issue_numbers(agent: AgentSimulator, **params: Any) -> set[int]:
@@ -94,7 +94,7 @@ def _issue_numbers(agent: AgentSimulator, **params: Any) -> set[int]:
         issue["number"]
         for issue in agent.op(
             "gitea_read", "IssueListIssues", owner=ADMIN_USER, repo=REPO, limit=50, **params
-        )
+        )["items"]
     }
 
 
@@ -105,9 +105,8 @@ def _search_titles(agent: AgentSimulator, **params: Any) -> set[str]:
     from another suite's repo could collide with ours. Titles carry this
     module's marker and identify our objects unambiguously.
     """
-    return {
-        issue["title"] for issue in agent.call("search_issues", limit=50, **params)
-    }
+    found = agent.op("gitea_read", "IssueSearchIssues", limit=50, **params)["items"]
+    return {issue["title"] for issue in found}
 
 
 def _await_search_index(agent: AgentSimulator) -> None:
@@ -122,7 +121,7 @@ def _await_search_index(agent: AgentSimulator) -> None:
     deadline = time.monotonic() + SEARCH_INDEX_TIMEOUT
     indexed: set[str] = set()
     while time.monotonic() < deadline:
-        indexed = _search_titles(agent, query=MARKER, state="all")
+        indexed = _search_titles(agent, q=MARKER, state="all")
         if expected <= indexed:
             return
         time.sleep(SEARCH_INDEX_INTERVAL)
@@ -136,8 +135,8 @@ def _comment_ids(agent: AgentSimulator, **params: Any) -> set[int]:
     """Comment ids list_repo_issue_comments returns for our repo."""
     return {
         comment["id"]
-        for comment in agent.call(
-            "list_repo_issue_comments", owner=ADMIN_USER, repo=REPO, **params
+        for comment in agent.op(
+            "gitea_read", "IssueGetRepoComments", owner=ADMIN_USER, repo=REPO, **params
         )
     }
 
@@ -172,53 +171,53 @@ def world(agent: AgentSimulator) -> Iterator[World]:
     the instance as it found it.
     """
     _drop_leftovers(agent)
-    agent.call(
-        "create_repo",
+    agent.op(
+        "gitea_write", "CreateCurrentUserRepo",
         name=REPO,
         description="Fixture repo for issue filter semantics",
         private=True,
         auto_init=True,
         default_branch="main",
     )
-    label = agent.call(
-        "create_repo_label", owner=ADMIN_USER, repo=REPO, name=LABEL, color="#00ff00"
+    label = agent.op(
+        "gitea_write", "IssueCreateLabel", owner=ADMIN_USER, repo=REPO, name=LABEL, color="#00ff00"
     )
 
-    open_issue = agent.call(
-        "create_issue",
+    open_issue = agent.op(
+        "gitea_write", "CreateIssue",
         owner=ADMIN_USER,
         repo=REPO,
         title=OPEN_TITLE,
         body="<brief>Open issue carrying the label</brief>\nMatches every filter.",
     )
-    agent.call(
-        "add_issue_labels",
+    agent.op(
+        "gitea_write", "IssueAddLabel",
         owner=ADMIN_USER,
         repo=REPO,
         index=open_issue["number"],
         labels=[label["id"]],
     )
-    closed_issue = agent.call(
-        "create_issue",
+    closed_issue = agent.op(
+        "gitea_write", "CreateIssue",
         owner=ADMIN_USER,
         repo=REPO,
         title=CLOSED_TITLE,
         body="<brief>Closed issue with no label</brief>\nThe control object.",
     )
-    agent.call(
-        "edit_issue",
+    agent.op(
+        "gitea_write", "EditIssue",
         owner=ADMIN_USER,
         repo=REPO,
         index=closed_issue["number"],
         state="closed",
     )
 
-    agent.call(
-        "create_branch",
+    agent.op(
+        "gitea_write", "RepoCreateBranch",
         owner=ADMIN_USER,
         repo=REPO,
         new_branch_name=BRANCH,
-        old_branch_name="main",
+        old_ref_name="main",
     )
     agent.op(
         "gitea_write", "RepoCreateFile",
@@ -239,16 +238,16 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         body="<brief>Fixture PR for the issues/pulls type filter</brief>",
     )
 
-    early = agent.call(
-        "create_issue_comment",
+    early = agent.op(
+        "gitea_write", "IssueCreateComment",
         owner=ADMIN_USER,
         repo=REPO,
         index=open_issue["number"],
         body="Earlier fixture comment.",
     )
     time.sleep(COMMENT_GAP_SECONDS)
-    late = agent.call(
-        "create_issue_comment",
+    late = agent.op(
+        "gitea_write", "IssueCreateComment",
         owner=ADMIN_USER,
         repo=REPO,
         index=closed_issue["number"],
@@ -261,14 +260,14 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         f"({early['updated_at']!r}); since/before cannot separate them"
     )
 
-    agent.call(
-        "create_org",
+    agent.op(
+        "gitea_write", "OrgCreate",
         username=ORG,
         description="Fixture org for the search owner filter",
         visibility="private",
     )
-    agent.call(
-        "create_org_repo",
+    agent.op(
+        "gitea_write", "CreateOrgRepo",
         org=ORG,
         name=ORG_REPO,
         description="Fixture org repo for the search owner filter",
@@ -276,8 +275,8 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         auto_init=True,
         default_branch="main",
     )
-    agent.call(
-        "create_issue",
+    agent.op(
+        "gitea_write", "CreateIssue",
         owner=ORG,
         repo=ORG_REPO,
         title=ORG_TITLE,
@@ -295,9 +294,9 @@ def world(agent: AgentSimulator) -> Iterator[World]:
         late_updated_at=late["updated_at"],
     )
 
-    agent.call("delete_repo", owner=ADMIN_USER, repo=REPO)
-    agent.call("delete_repo", owner=ORG, repo=ORG_REPO)
-    agent.call("delete_org", org=ORG)
+    agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=REPO)
+    agent.op("gitea_delete", "RepoDelete", owner=ORG, repo=ORG_REPO)
+    agent.op("gitea_delete", "OrgDelete", org=ORG)
 
 
 @pytest.mark.usefixtures("world")
@@ -366,8 +365,8 @@ class TestIssueFilterSemantics:
         """
         _assert_two_sided(
             f"search_issues q={NEEDLE}",
-            _search_titles(agent, query=MARKER, state="all"),
-            _search_titles(agent, query=NEEDLE, state="all"),
+            _search_titles(agent, q=MARKER, state="all"),
+            _search_titles(agent, q=NEEDLE, state="all"),
             OPEN_TITLE,
             CLOSED_TITLE,
         )
@@ -380,36 +379,36 @@ class TestIssueFilterSemantics:
         must keep its own and drop the other's. Both owners are this module's
         own objects, so nothing outside the prefix is created or asserted on.
         """
-        baseline = _search_titles(agent, query=MARKER, state="all")
+        baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
             f"search_issues owner={ADMIN_USER}",
             baseline,
-            _search_titles(agent, query=MARKER, state="all", owner=ADMIN_USER),
+            _search_titles(agent, q=MARKER, state="all", owner=ADMIN_USER),
             OPEN_TITLE,
             ORG_TITLE,
         )
         _assert_two_sided(
             f"search_issues owner={ORG}",
             baseline,
-            _search_titles(agent, query=MARKER, state="all", owner=ORG),
+            _search_titles(agent, q=MARKER, state="all", owner=ORG),
             ORG_TITLE,
             OPEN_TITLE,
         )
 
     def test_search_issues_state(self, agent: AgentSimulator) -> None:
         """state=open keeps the open issue and drops the closed one, and back."""
-        baseline = _search_titles(agent, query=MARKER, state="all")
+        baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
             "search_issues state=open",
             baseline,
-            _search_titles(agent, query=MARKER, state="open"),
+            _search_titles(agent, q=MARKER, state="open"),
             OPEN_TITLE,
             CLOSED_TITLE,
         )
         _assert_two_sided(
             "search_issues state=closed",
             baseline,
-            _search_titles(agent, query=MARKER, state="closed"),
+            _search_titles(agent, q=MARKER, state="closed"),
             CLOSED_TITLE,
             OPEN_TITLE,
         )
@@ -418,26 +417,26 @@ class TestIssueFilterSemantics:
         """labels takes label NAMES here too: the unlabeled issue must drop out."""
         _assert_two_sided(
             f"search_issues labels={LABEL}",
-            _search_titles(agent, query=MARKER, state="all"),
-            _search_titles(agent, query=MARKER, state="all", labels=LABEL),
+            _search_titles(agent, q=MARKER, state="all"),
+            _search_titles(agent, q=MARKER, state="all", labels=LABEL),
             OPEN_TITLE,
             CLOSED_TITLE,
         )
 
     def test_search_issues_type(self, agent: AgentSimulator) -> None:
         """type splits issues from PRs; unfiltered the search returns both."""
-        baseline = _search_titles(agent, query=MARKER, state="all")
+        baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
             "search_issues type=issues",
             baseline,
-            _search_titles(agent, query=MARKER, state="all", type="issues"),
+            _search_titles(agent, q=MARKER, state="all", type="issues"),
             OPEN_TITLE,
             PR_TITLE,
         )
         _assert_two_sided(
             "search_issues type=pulls",
             baseline,
-            _search_titles(agent, query=MARKER, state="all", type="pulls"),
+            _search_titles(agent, q=MARKER, state="all", type="pulls"),
             PR_TITLE,
             OPEN_TITLE,
         )

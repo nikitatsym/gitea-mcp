@@ -1,18 +1,41 @@
+import functools
 import logging
 import time
 from collections.abc import Mapping
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import httpx2
 from mcp_plinth import APIError
 
 from .config import Settings
 
-_PAGE_SIZE = 50
+PAGE_SIZE = 50
+
+# How many empty pages in a row end a list whose end Gitea does not tell.
+_EMPTY_PAGES = 3
 
 _log = logging.getLogger("gitea_mcp.client")
 
 Params = Mapping[str, Any] | list[tuple[str, Any]]
+
+End = Literal["total", "counter", "link", "truncated", "unknown"]
+"""What tells that a page is the last one.
+
+total      the number of rows, in X-Total-Count or `total_count`
+counter    the same, but Gitea keeps the number apart from the rows, and it can be off
+link       the Link header
+truncated  the field `truncated` of the answer
+unknown    nothing
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    items: list[Any]
+    answer: Any
+    last: bool
+    """False also if the list may have ended, but Gitea does not tell."""
 
 
 class ResponseTooLarge(ValueError):
@@ -55,7 +78,7 @@ class GiteaClient:
         status = r.status_code
         if status >= 500:
             level = logging.ERROR
-        elif status >= 400:
+        elif status >= 300:
             level = logging.WARNING
         else:
             level = logging.INFO
@@ -63,27 +86,103 @@ class GiteaClient:
         if status >= 400:
             r.read()
             raise APIError(status, method, path, r.text)
+        if status >= 300:
+            r.close()
+            where = r.headers.get("location")
+            raise APIError(
+                status, method, path,
+                f"nothing was done, Gitea redirects to {where}. A renamed or transferred "
+                "repository, user or organization answers so: use its new name.",
+            )
         return r
 
-    def paginate(self, path: str, params: Params | None = None, items: str | None = None) -> list:
-        """Every page of a list; `items` names the field that holds the list, if there is one."""
+    def read_page(
+        self,
+        path: str,
+        params: Params,
+        items: str | None = None,
+        end: End = "total",
+        *,
+        before: int = 0,
+        **kwargs: Any,
+    ) -> Page:
+        """The page of a list that `params` ask for, in the field `items` if the list has one.
+
+        `before` is the number of items on the pages before it, if the caller has them.
+        """
         query = httpx2.QueryParams(params)
+        r = self.request("GET", path, params=query, **kwargs)
+        answer = r.json()
+        found = (answer[items] if items else answer) or []
+        return Page(found, answer, self._is_last(r, answer, query, len(found), before, end))
+
+    def _is_last(
+        self, r: httpx2.Response, answer: Any, query: httpx2.QueryParams, got: int, before: int, end: End
+    ) -> bool:
+        if end == "unknown":
+            return False
+        if end == "link":
+            return 'rel="next"' not in r.headers.get("link", "")
+        if end == "truncated":
+            return not answer["truncated"]
+        in_answer = answer.get("total_count") if isinstance(answer, dict) else None
+        total = r.headers.get("x-total-count", in_answer)
+        if total is None:
+            return got == 0
+        if end == "total" and before + got >= int(total):
+            return True
+        # Gitea drops the rows that the caller may not see after it has cut the page. So neither a
+        # short page nor an empty one is the end; only the place of the page in the list tells.
+        size = self._page_size(r, query, got)
+        if size is None:
+            return got == 0
+        place = (max(int(query.get("page", 1)), 1) - 1) * size + got
+        return place >= int(total) and (end == "total" or got < size)
+
+    def _page_size(self, r: httpx2.Response, query: httpx2.QueryParams, got: int) -> int | None:
+        """How many rows Gitea has put on a page; None if the endpoint takes no `limit`."""
+        if "x-perpage" in r.headers:
+            return int(r.headers["x-perpage"])
         if "limit" not in query:
-            query = query.set("limit", _PAGE_SIZE)
-        result: list = []
-        page = 1
+            return None
+        limit = int(query["limit"])
+        if limit == got:
+            return limit
+        if limit < 1:
+            return self._api_settings["default_paging_num"]
+        return min(limit, self._api_settings["max_response_items"])
+
+    @functools.cached_property
+    def _api_settings(self) -> dict[str, int]:
+        return self.get("/settings/api")
+
+    def read_all(
+        self,
+        path: str,
+        params: Params | None = None,
+        items: str | None = None,
+        end: End = "total",
+        **kwargs: Any,
+    ) -> Page:
+        """All pages as one, with the answer of the last of them."""
+        query = httpx2.QueryParams(params).set("limit", PAGE_SIZE)
+        result: list[Any] = []
+        number = empty = 0
         while True:
-            r = self.request("GET", path, params=query.set("page", page))
-            batch = r.json()
-            if items:
-                batch = batch[items]
-            if not batch:
-                return result
-            result += batch
-            # A short page is not a sign of the end: the server caps `limit` by its own setting.
-            if len(result) >= int(r.headers.get("x-total-count", len(result) + 1)):
-                return result
-            page += 1
+            number += 1
+            page = self.read_page(
+                path, query.set("page", number), items, end, before=len(result), **kwargs
+            )
+            result += page.items
+            empty = 0 if page.items else empty + 1
+            if page.last or (end == "unknown" and empty == _EMPTY_PAGES):
+                return Page(result, page.answer, page.last)
+
+    def paginate(
+        self, path: str, params: Params | None = None, items: str | None = None, **kwargs: Any
+    ) -> list[Any]:
+        """The whole list, all its pages."""
+        return self.read_all(path, params, items, **kwargs).items
 
     def _json(self, method: str, path: str, **kwargs):
         r = self.request(method, path, **kwargs)
@@ -104,12 +203,8 @@ class GiteaClient:
     def delete(self, path: str, params: dict | None = None):
         return self._json("DELETE", path, params=params)
 
-    def get_text(self, path: str, params: dict | None = None) -> str:
-        return self.request("GET", path, params=params).text
-
-    def get_bytes(self, path: str, params: dict | None = None) -> bytes:
-        """Raw response body, for endpoints that produce binary (media files)."""
-        return self.request("GET", path, params=params).content
+    def get_text(self, path: str, params: dict | None = None, **kwargs) -> str:
+        return self.request("GET", path, params=params, **kwargs).text
 
     def get_bytes_capped(self, path: str, *, max_bytes: int) -> bytes:
         """Raw response body, read in chunks; ResponseTooLarge once it passes `max_bytes`."""
@@ -127,21 +222,15 @@ class GiteaClient:
         return b"".join(chunks)
 
     def download(self, path: str, params: dict | None = None) -> bytes:
-        """GET a file the API serves via redirect, returning the bytes it lands on.
+        """GET a file that the API may serve via redirect, returning the bytes it lands on.
 
-        Redirects are off everywhere else on purpose: httpx2 strips the
-        Authorization header on a cross-origin hop, so a silently
-        unauthenticated retry would look like an empty result. The endpoints
-        that need this hand out a short-lived signed URL whose signature IS the
-        credential, which is why dropping the header there is correct.
+        Other redirects are errors: httpx2 strips the Authorization header on a
+        cross-origin hop, and a renamed repository redirects writes too. The
+        endpoints that need this hand out a short-lived signed URL whose
+        signature IS the credential, which is why dropping the header there is
+        correct.
         """
         return self.request("GET", path, params=params, follow_redirects=True).content
-
-    def post_text(self, path: str, content: str, content_type: str) -> str:
-        """POST a raw (non-JSON) request body; used by the markdown/markup renderers."""
-        return self.request(
-            "POST", path, content=content.encode(), headers={"Content-Type": content_type}
-        ).text
 
     def upload(self, path: str, field: str, filename: str, data: bytes, params: dict | None = None):
         """POST one `multipart/form-data` file part.

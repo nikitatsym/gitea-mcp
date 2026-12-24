@@ -134,7 +134,7 @@ def test_an_archive_past_the_cap_is_an_error_and_is_not_read_to_the_end(monkeypa
 
     assert error == (
         "run 42 of me/proj: the log archive exceeds the 1 MiB cap; "
-        "read the jobs one by one with get_workflow_job_logs"
+        "read the jobs one by one with GetWorkflowJobLogs"
     )
     assert len(sent) < 8
 
@@ -152,5 +152,5 @@ def test_unpacked_logs_past_the_cap_together_are_an_error(monkeypatch):
 
     assert error == (
         "run 42 of me/proj: the unpacked log text exceeds the 1 MiB cap; "
-        "read the jobs one by one with get_workflow_job_logs"
+        "read the jobs one by one with GetWorkflowJobLogs"
     )

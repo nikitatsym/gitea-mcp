@@ -16,7 +16,7 @@ checks the operations against every endpoint of that release's Swagger spec.
 - Organizations, teams, and user management
 - Webhooks, deploy keys, notifications, wiki, packages
 - Admin endpoints for instance-level operations
-- **Risk-graded meta-tools** (`gitea_read` / `gitea_write` / `gitea_execute` / `gitea_delete` / `gitea_admin_read` / `gitea_admin_write`) — agents pick a tool surface by the kind of side effect, not the HTTP verb
+- **Meta-tools by kind of action** (`gitea_read` / `gitea_write` / `gitea_execute` / `gitea_delete` / `gitea_admin_read` / `gitea_admin_write`) — agents pick a tool surface by what an operation does, not by the HTTP verb
 - Per-param help with `operation='help' params={'search': 'foo'}` for substring filtering and cross-group hints
 - Zero-config install via `uvx`
 
@@ -56,7 +56,7 @@ The package can also be imported: `mcp`, `Settings`, the client class, and `clie
 | `GITEA_TOKEN` | Yes | Personal access token with appropriate permissions. For `CreateUserAccessToken` self-rotation, must include `write:user` (or `all`) scope. |
 | `MCP_GITEA_BRIEF_MAX` | No | Max character length for the `<brief>summary</brief>` tag enforced on issue/PR bodies (default: `100`; `0` disables the requirement) |
 
-By default, creating public repos and orgs is blocked — agents must pass `private=true` explicitly. To allow public repos, add `--allow-public` to the command args:
+By default, creating public repos and orgs is blocked — agents must pass `private=true` (a repo) or `visibility="private"` (an org) explicitly, and an edit cannot open one up. `help` and `schema` say so. A public repo cannot be forked either, because Gitea makes a fork as public as its source. To allow public repos, add `--allow-public` to the command args:
 
 ```json
 "args": ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/gitea-mcp/simple", "gitea-mcp", "--allow-public"]
@@ -64,41 +64,106 @@ By default, creating public repos and orgs is blocked — agents must pass `priv
 
 ## Tool Groups
 
-Operations are exposed through risk-graded meta-tools — one tool surface per scope, dispatched via `operation` + `params`.
+Operations are exposed through meta-tools, one for each kind of action, dispatched via `operation` + `params`.
 
-| Meta-tool | Scope | Examples |
+| Meta-tool | What its operations do | Examples |
 |---|---|---|
-| `gitea_read` | GET, safe / read-only | `RepoSearch`, `GetIssue`, `IssueListIssues` |
-| `gitea_write` | Create + update (POST/PUT/PATCH) | `CreateRepo`, `EditIssue`, `RepoCreatePullRequest` |
-| `gitea_execute` | Action triggers with real-world side effects | `MergePullRequest`, `DispatchWorkflow` |
-| `gitea_delete` | Destructive DELETE | `DeleteRepo`, `DeleteBranch` |
-| `gitea_admin_read` | Admin-scope GET | `AdminSearchUsers`, `AdminListRepos` |
-| `gitea_admin_write` | Admin-scope writes + admin actions | `AdminCreateUser`, `AdminRunCronJob` |
+| `gitea_read` | Read whatever the token can see, private repositories too; change nothing | `RepoSearch`, `IssueGetIssue`, `RenderMarkdown` |
+| `gitea_write` | Create and update | `CreateCurrentUserRepo`, `EditIssue`, `RepoCreatePullRequest` |
+| `gitea_execute` | Trigger actions with effects beyond an edit | `RepoMergePullRequest`, `ActionsDispatchWorkflow`, `RepoForcePushFiles` |
+| `gitea_delete` | Delete, except for access | `RepoDelete`, `RepoDeleteBranch`, `RepoChangeAndDeleteFiles` |
+| `gitea_admin_read` | Read about the whole instance, with an admin's token | `AdminSearchUsers`, `AdminListRepos` |
+| `gitea_admin_write` | Manage access at every level, granting and revoking it: tokens, keys, OAuth2 applications, collaborators, teams, runner registration, branch and tag protection, git hooks, webhooks, push mirrors, transfers. Administer the instance, with an admin's token | `RepoAddCollaborator`, `CreateRepoWebhook`, `RepoDeleteKey`, `AdminCreateUser` |
+
+The groups sort operations; they do not confine an agent. What a call may see and change, Gitea decides
+by the token, and with `gitea_write` alone an agent can change a CI workflow and so run code of its own.
+An agent that has to be limited needs a Gitea user of its own.
+
+Three inputs turn an operation into an action of another kind, so they have operations of their own.
+The ordinary operations refuse them and name the other one:
+
+| Input | Operation | Group |
+|---|---|---|
+| `delete` as the `operation` of a file in a commit | `RepoChangeAndDeleteFiles` | `gitea_delete` |
+| `force_push` of files, deletions included | `RepoForcePushFiles` | `gitea_execute` |
+| `force_merge` | `RepoForceMergePullRequest` | `gitea_admin_write` |
 
 Each meta-tool takes `operation` (PascalCase op name, or `help` / `schema`) plus `params` (dict):
 
 ```
 gitea_read(operation="help")                                                # list every op in this group
 gitea_read(operation="help", params={"search": "merge"})                    # filter by substring; surfaces cross-group hits
-gitea_read(operation="schema", params={"op": "GetRepo"})                    # full JSON Schema for one op
-gitea_read(operation="GetRepo", params={"owner": "alice", "repo": "x"})     # invoke
+gitea_read(operation="schema", params={"op": "RepoGet"})                    # full JSON Schema for one op
+gitea_read(operation="RepoGet", params={"owner": "alice", "repo": "x"})     # invoke
 
 gitea_write(operation="CreateIssue", params={"owner": "alice", "repo": "x", "title": "Bug", "body": "<brief>repro</brief>"})
-gitea_execute(operation="MergePullRequest", params={"owner": "alice", "repo": "x", "index": 7, "merge_type": "squash"})
+gitea_execute(operation="RepoMergePullRequest", params={"owner": "alice", "repo": "x", "index": 7, "do": "squash"})
 ```
 
 Params are validated strictly: unknown keys, wrong types (`"5"` is not `5`) and
-missing required fields fail the call with field-level detail.
+missing required fields fail the call with field-level detail. If Gitea has an input that the
+operation does not take, the error gives the reason.
 
-A list operation with `page` and `limit` returns every page, or only the given `page`.
-`IssueListIssues` and `GetWorkflowRuns` always return one page, by default the first 20 items.
+Gitea answers some calls with success although it has skipped a part of them or erased what they do
+not mention. Such a call is refused, and the error says what to pass:
+
+- an input whose omission erases a value is required; `""` or `[]` erases it on purpose. In the same
+  way `units_map` of `OrgEditTeam` needs every unit, with `none` for no access;
+- a value outside a closed list, such as a webhook event or a unit of a team, is an error;
+- so is an empty value that Gitea ignores, and an input that has no effect beside the others, such as
+  `internal_tracker` without `has_issues` in `RepoEdit`.
+
+`help` and `schema` show these rules. The inputs that only Gitea can judge cost up to three reads
+before the request:
+
+| Operation | Input | Refused if |
+|---|---|---|
+| `IssueAddLabel`, `IssueReplaceLabels`, `CreateIssue`, `RepoCreatePullRequest`, `RepoEditPullRequest` | `labels` | the repository and its organization have no such label, or two of them exclude each other |
+| `CreateIssue` | `milestone_id` | the repository has no such milestone |
+| `CreateFork` | `owner`, `repo` | the repository is public, unless the server runs with `--allow-public` |
+| `IssueListIssues` | `labels`, `milestones` | the repository has no such label or milestone |
+| `RepoEdit` | `default_branch` | there is no such branch, unless the repository is empty |
+| `RepoEdit` | `mirror_*`, `enable_prune` | the repository is not a pull mirror |
+
+`IssueSearchIssues` searches all repositories, so it looks at the answer instead: if no issue found
+has any of the labels or milestones asked for, Gitea has dropped the filter, and the call fails.
+
+A list comes back whole, as a plain list; an empty one is `[]`. With `page`, it is that page and the
+way to go on:
+
+```
+gitea_read(operation="IssueListLabels", params={"owner": "alice", "repo": "x", "page": 1, "limit": 2})
+# {"items": [{...}, {...}], "next": {"owner": "alice", "repo": "x", "page": 2, "limit": 2}}
+```
+
+`next` is the params that continue the request, filters included. Without it the list has ended.
+
+- Long lists (issues, commits, Actions runs, jobs, tasks and artifacts) always come in pages, by
+  default of 20 items.
+- An answer that says more than its list, such as that of `GetTree`, keeps its fields and gets `next`
+  beside them. `RepoGetCombinedStatusByRef` takes no `page`: its `state` covers all statuses.
+- `RepoGetFileContentsPost` and `GetFilesContentsQuery` always answer with `items`; `next` has the
+  files that Gitea left out, by default those after 30 files or 100 MiB.
+- Gitea does not tell for certain where the timeline of an issue and the lists of starred
+  repositories end. The descriptions of these operations say what may be missing.
+- Lists of repositories, issues, commits, runs and the like have short rows; `brief` = false returns
+  full ones. A short row leads to the next call: a commit has its whole SHA, as `WorkflowRunsWait` takes
+  it, and in a list of several repositories a row tells its own. `stat`, `files` and `verification` of
+  `RepoGetAllCommits` add to the short rows what they ask for.
+
+A redirect is an error that names the new place, for example after a repository was renamed: Gitea
+does not carry out a request that it redirects. Only the operations whose endpoint redirects by design
+follow it: downloads and `OrgIsMember`.
+
+An operation is named after Gitea's `operationId`, and its inputs after Gitea's own names, except where
+such a name misleads: `UserListOAuth2Applications`, and `content` of a wiki page, which is plain text.
 
 ## Creating a Gitea API Token
 
 1. Log in to your Gitea instance.
 2. Go to **Settings** > **Applications**.
 3. Under *Manage Access Tokens*, enter a token name (e.g. `mcp-server`).
-4. Select the permissions your agent needs (read/write on repos, issues, etc.).
+4. Select the permissions your agent needs (read/write on repos, issues, etc.): the server shows and changes whatever the token allows.
 5. Click **Generate Token** and copy the value immediately -- it is shown only once.
 
 ## Development
@@ -116,11 +181,16 @@ run `./dev.py check` — install the hook once per clone with
 three files in `codegen/`:
 
 - `swagger.v1.json` - the spec of the pinned Gitea image;
-- `amendments.toml` - where the spec is wrong or silent, with the reasons;
+- `amendments.toml` - where the spec is wrong or silent: required inputs, closed lists, rules between
+  inputs, with the reasons;
 - `operations.toml` - which operations exist, their groups and closed inputs.
 
-Code of single operations is in `hooks.py`. An endpoint without an entry in
-`operations.toml` is served by a function in `tools.py`.
+A form of the spec that the generator does not know stops it with the name of the place. The tests read
+the spec with code of their own, `tests/spec.py`, and stop in the same way.
+
+Code of single operations is in `hooks.py`, the checks that ask Gitea first in `lookups.py`. An endpoint without an entry in
+`operations.toml` is served by a function in `tools.py`: the ones that move file
+contents, and the ones with logic of their own.
 
 To move to another Gitea release, change the image in `tests/docker-compose.yml`
 and run `./dev.py spec`: it copies the spec from the image and generates again.

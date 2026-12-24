@@ -9,7 +9,7 @@ import json
 import keyword
 import tomllib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,19 +42,98 @@ class Input:
     required: bool
     nullable: bool
     encoding: str | None
+    deprecated: bool
+    empty: str
+    """Why an empty value is refused, or "" if it is not."""
+    every_key: str
+    """Why a map without some of its keys is refused, or "" if it is not."""
+    unless_public: dict[str, Any]
+    needed_if: dict[str, Any]
+    only_if: dict[str, Any]
+    not_with: frozenset[str]
 
 
-ENDPOINTS = {
-    raw["operationId"]: Endpoint(raw["operationId"], method.upper(), path, raw)
-    for path, methods in SPEC["paths"].items()
-    for method, raw in methods.items()
+class UnknownForm(Exception):
+    """The spec says something that this module does not read; the message names the place."""
+
+
+_TEXTS = {"title", "description", "x-go-name", "x-go-package"}
+_SAYS = {
+    "path": {"get", "put", "post", "delete", "patch"},
+    "endpoint": {
+        "tags", "summary", "description", "operationId", "consumes", "produces", "parameters",
+        "responses", "deprecated",
+    },
+    "answer": {"description", "headers", "schema", "$ref"},
+    "body": {"name", "in", "description", "required", "schema"},
+    "reference": {"$ref"} | _TEXTS,
+    "object": {"type", "properties", "required"} | _TEXTS,
+    "value": _TEXTS | {
+        "type", "format", "enum", "items", "additionalProperties", "minimum", "default", "example",
+        "uniqueItems", "x-deprecated", "x-go-enum-desc",
+    },
 }
+_SAYS["input"] = _SAYS["value"] | {"name", "in", "required", "collectionFormat"}
+
+
+def _read(kind: str, node: Any, where: str) -> None:
+    if not isinstance(node, dict) or not node.keys() <= _SAYS[kind]:
+        odd = sorted(node.keys() - _SAYS[kind]) if isinstance(node, dict) else node
+        raise UnknownForm(f"{where}: {odd} in the place of {kind}")
+
+
+def _read_schemas(schemas: list[tuple[str, Any]]) -> None:
+    """Read the named schemas and all that they hold."""
+    while schemas:
+        where, schema = schemas.pop()
+        if not isinstance(schema, dict):
+            raise UnknownForm(f"{where}: {schema} in the place of a schema")
+        if "$ref" in schema:
+            _read("reference", schema, where)
+        elif "properties" in schema:
+            _read("object", schema, where)
+            for name in schema.get("required", []):
+                if name not in schema["properties"]:
+                    raise UnknownForm(f"{where}: requires {name}, which it does not have")
+            schemas += [(f"{where}.{name}", field) for name, field in schema["properties"].items()]
+        else:
+            _read("value", schema, where)
+            inner = ("items", "additionalProperties")
+            schemas += [(f"{where}.{key}", schema[key]) for key in inner if key in schema]
+
+
+def endpoints(spec: dict[str, Any]) -> dict[str, Endpoint]:
+    """The endpoints of `spec` by operationId; UnknownForm if the checks would miss a part of it."""
+    found: dict[str, Endpoint] = {}
+    schemas = list(spec["definitions"].items())
+    answers = [(f"response {name}", answer) for name, answer in spec["responses"].items()]
+    for path, methods in spec["paths"].items():
+        _read("path", methods, path)
+        for method, raw in methods.items():
+            where = f"{method.upper()} {path}"
+            _read("endpoint", raw, where)
+            for parameter in raw.get("parameters", []):
+                named = f"{where} {parameter.get('name')}"
+                _read("body" if parameter.get("in") == "body" else "input", parameter, named)
+                schemas += [(named, parameter["schema"])] if "schema" in parameter else []
+            answers += [(f"{where} {code}", answer) for code, answer in raw["responses"].items()]
+            endpoint = Endpoint(raw["operationId"], method.upper(), path, raw)
+            if (same := found.setdefault(endpoint.id, endpoint)) is not endpoint:
+                raise UnknownForm(f"{where}: {endpoint.id} is also {same.method} {same.path}")
+    for where, answer in answers:
+        _read("answer", answer, where)
+        schemas += [(where, answer["schema"])] if "schema" in answer else []
+    _read_schemas(schemas)
+    return found
+
+
+ENDPOINTS = endpoints(SPEC)
 
 
 def endpoint_of(operation: str) -> Endpoint:
     if named := TABLE[operation].get("endpoint"):
         return ENDPOINTS[named]
-    return next(e for e in ENDPOINTS.values() if e.id.lower() == operation.lower())
+    return next(e for e in ENDPOINTS.values() if e.id[0].upper() + e.id[1:] == operation)
 
 
 def resolve(schema: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -66,65 +145,136 @@ def resolve(schema: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     return name, schema
 
 
-def _input(owner: str, wire: str, place: str, schema: dict[str, Any], required: bool) -> Input:
-    amended = AMENDMENTS.get(owner, {}).get(wire, {})
-    name = wire.replace("-", "_")
+# How a schema says that a value of each type is not empty.
+_NOT_EMPTY = {"string": "minLength", "integer": "minimum", "array": "minItems", "object": "minProperties"}
+
+
+def _amended_type(schema: dict[str, Any], amended: dict[str, Any]) -> dict[str, Any]:
+    if "type" in amended:
+        schema = schema | {"type": amended["type"]}
+    if "items" in amended:
+        lists = [{"type": "array", "items": {"type": kind}} for kind in amended["items"]]
+        schema = schema | {"anyOf": lists}
+    if "enum" in amended:
+        inner = next((key for key in ("items", "additionalProperties") if key in schema), None)
+        values = {"enum": amended["enum"]}
+        schema = schema | ({inner: schema[inner] | values} if inner else values)
+    if "keys" in amended:
+        schema = schema | {"propertyNames": {"enum": amended["keys"]}}
+    if "every_key" in amended:
+        schema = schema | {"required": amended["keys"]}
+    return schema | {_NOT_EMPTY[schema["type"]]: 1} if "empty" in amended else schema
+
+
+def _input(
+    wire: str, place: str, schema: dict[str, Any], required: bool, *changes: dict[str, Any]
+) -> Input:
+    """`changes` amend the inputs of the same owner by name, a later one over an earlier one."""
+    amended = {k: v for by in changes for k, v in by.get(wire, {}).items()}
+    name = amended.get("name", wire.replace("-", "_"))
     if keyword.iskeyword(name) or name in _THRIFT:
         name += "_"
     return Input(
         name=name,
         wire=wire,
         place=place,
-        schema=schema,
+        schema=_amended_type(schema, amended),
         required=amended.get("required", required),
         nullable=amended.get("nullable", False),
         encoding=amended.get("encoding"),
+        deprecated=schema.get("x-deprecated", False),
+        empty=amended.get("empty", ""),
+        every_key=amended.get("every_key", ""),
+        unless_public=amended.get("unless_public", {}),
+        needed_if=amended.get("needed_if", {}),
+        only_if=amended.get("only_if", {}),
+        not_with=frozenset(amended.get("not_with", ())),
     )
 
 
-def fields_of(schema: dict[str, Any], place: str = "") -> list[Input]:
+def fields_of(schema: dict[str, Any], place: str = "", *changes: dict[str, Any]) -> list[Input]:
+    """`changes` are the amendments beside those of the definition."""
     owner, definition = resolve(schema)
     required = definition.get("required", [])
     return [
-        _input(owner, wire, place, field, wire in required)
+        _input(wire, place, field, wire in required, AMENDMENTS.get(owner, {}), *changes)
         for wire, field in definition["properties"].items()
     ]
 
 
-def inputs_of(endpoint: Endpoint) -> Iterator[Input]:
-    parameters = endpoint.raw.get("parameters", [])
+def has_text_body(endpoint: Endpoint) -> bool:
+    return endpoint.raw.get("consumes") == ["text/plain"]
+
+
+def _parameters(endpoint: Endpoint) -> list[dict[str, Any]]:
+    """The declared parameters and those that the amendments add."""
+    added = []
+    for name, change in AMENDMENTS.get(endpoint.id, {}).items():
+        if "schema" in change:
+            added.append({"name": name, "in": "body", "schema": change["schema"]})
+        if "query" in change:
+            added.append({"name": name, "in": "query", "type": change["query"]})
+    return endpoint.raw.get("parameters", []) + added
+
+
+def has_body(endpoint: Endpoint) -> bool:
+    return any(p["in"] == "body" for p in _parameters(endpoint))
+
+
+def inputs_of(endpoint: Endpoint, own: dict[str, Any] | None = None) -> Iterator[Input]:
+    """`own` are the amendments of one operation of the endpoint."""
+    changes = AMENDMENTS.get(endpoint.id, {}), own or {}
+    parameters = _parameters(endpoint)
     outside = {p["name"] for p in parameters if p["in"] != "body"}
     for parameter in parameters:
-        if parameter["in"] != "body":
+        if parameter["in"] != "body" or has_text_body(endpoint):
             required = parameter.get("required", False)
-            yield _input(endpoint.id, parameter["name"], parameter["in"], parameter, required)
+            schema = parameter.get("schema", parameter)
+            yield _input(parameter["name"], parameter["in"], schema, required, *changes)
             continue
-        for field in fields_of(parameter["schema"], "body"):
-            if field.wire in outside:
-                field = Input(**(vars(field) | {"name": f"body_{field.name}"}))
-            yield field
+        for field in fields_of(parameter["schema"], "body", *changes):
+            yield replace(field, name=f"body_{field.name}") if field.wire in outside else field
 
 
 def open_inputs(operation: str) -> list[Input]:
     """The inputs that the table leaves to the caller."""
     row = TABLE[operation]
     decided = row.get("closed", {}).keys() | row.get("fixed", {}).keys()
-    return [i for i in inputs_of(endpoint_of(operation)) if i.wire not in decided]
+    return [i for i in inputs_of(endpoint_of(operation), row.get("amend")) if i.wire not in decided]
 
 
-def is_paged(endpoint: Endpoint) -> bool:
-    wires = {i.wire for i in inputs_of(endpoint)}
-    return endpoint.method == "GET" and {"page", "limit"} <= wires
-
-
-def empty_answer(endpoint: Endpoint) -> Any:
-    """A successful answer of the declared shape with nothing in it."""
+def _answer(endpoint: Endpoint) -> dict[str, Any]:
+    """The schema of the successful answer, or {} if there is none."""
     code = min(code for code in endpoint.raw["responses"] if code.startswith("2"))
     response = endpoint.raw["responses"][code]
     if "$ref" in response:
         response = SPEC["responses"][response["$ref"].rsplit("/", 1)[1]]
-    _, schema = resolve(response.get("schema", {}))
+    return resolve(response.get("schema", {}))[1]
+
+
+def page_defaults(operation: str) -> dict[str, int]:
+    """What the server sends to a list in pages for the page inputs that a caller omits."""
+    row, endpoint = TABLE[operation], endpoint_of(operation)
+    inputs = inputs_of(endpoint) if row.get("whole") else open_inputs(operation)
+    wires = {i.wire for i in inputs}
+    if endpoint.method != "GET" or "page" not in wires:
+        return {}
+    sizes = {"limit": 50, "per_page": 1000}
+    return {"page": 1} | {w: row.get("page_size", cap) for w, cap in sizes.items() if w in wires}
+
+
+def list_answer(operation: str, rows: Any, **others: Any) -> Any:
+    """An answer of the declared shape with `rows` in the place of the list."""
+    schema = _answer(endpoint_of(operation))
     if schema.get("type") == "array":
-        return []
-    fields = schema.get("properties", {}).items()
-    return {name: [] for name, field in fields if field.get("type") == "array"}
+        return rows
+    fields = schema.get("properties", {})
+    lists = {name: rows for name, field in fields.items() if field.get("type") == "array"}
+    return lists | {name: value for name, value in others.items() if name in fields}
+
+
+def keeps_fields(operation: str) -> bool:
+    """Whether the answer says more than its list, so that the caller gets all of it."""
+    fields = _answer(endpoint_of(operation)).get("properties", {}).items()
+    others = {name for name, field in fields if field.get("type") != "array"}
+    return bool(others - {"ok", "total_count"})

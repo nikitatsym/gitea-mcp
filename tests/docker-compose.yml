@@ -12,6 +12,8 @@ services:
       - GITEA__api__ENABLE_SWAGGER=true
       - GITEA__service__DISABLE_REGISTRATION=false
       - GITEA__service__REQUIRE_SIGNIN_VIEW=false
+      - GITEA__security__DISABLE_GIT_HOOKS=false
+      - GITEA__migrations__ALLOW_LOCALNETWORKS=true
     ports:
       - "3000:3000"
     volumes:

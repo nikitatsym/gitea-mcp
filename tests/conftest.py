@@ -29,9 +29,10 @@ from mcp_plinth.testing import Session, connect
 
 from gitea_mcp import GiteaClient, Settings
 from gitea_mcp.config import set_allow_public
-from gitea_mcp.server import server
+from gitea_mcp.server import build, server
 
-OPERATIONS = {operation.name: operation for operation in server.operations}
+# All tests see the schemas of a server without --allow-public; the calls follow the flag of the moment.
+build()
 
 TESTS_DIR = Path(__file__).parent
 ENV_FILE = TESTS_DIR / ".env"
@@ -90,16 +91,9 @@ class AgentSimulator:
         """The parsed result of an operation, called in the group that the test expects."""
         return json.loads(self.text(group, operation, **params))
 
-    def call(self, name: str, /, **params: Any) -> Any:
-        """An operation by its name in snake_case, in whatever group it is."""
-        text = self.call_raw(name, **params)
-        return json.loads(text) if text.startswith(("{", "[")) else text
-
-    def call_raw(self, name: str, /, **params: Any) -> str:
-        operation = OPERATIONS.get("".join(part.capitalize() for part in name.split("_")))
-        if operation is None:
-            return self._portal.call(self._session.tool, name, params)
-        return self.text(operation.group.name, operation.name, **params)
+    def tool(self, name: str, /, **params: Any) -> Any:
+        """The parsed result of a tool of its own, outside the groups."""
+        return json.loads(self._portal.call(self._session.tool, name, params))
 
 
 @contextmanager
@@ -154,7 +148,7 @@ def wait_for_pr_mergeable(
     deadline = time.monotonic() + timeout
     last_pr: dict | None = None
     while time.monotonic() < deadline:
-        pr = agent.call("get_pull_request", owner=owner, repo=repo, index=index)
+        pr = agent.op("gitea_read", "RepoGetPullRequest", owner=owner, repo=repo, index=index)
         last_pr = pr
         state = pr.get("state")
         if state in ("closed", "merged") or pr.get("merged"):
@@ -207,7 +201,7 @@ def wait_for_workflow_run(
     """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        runs = agent.op("gitea_read", "GetWorkflowRuns", owner=owner, repo=repo)
+        runs = agent.op("gitea_read", "GetWorkflowRuns", owner=owner, repo=repo)["items"]
         if runs:
             return runs[0]
         time.sleep(interval)
@@ -252,6 +246,17 @@ def plant_bare_repo(owner: str, name: str) -> None:
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture(scope="module")
+def offline() -> Iterator[AgentSimulator]:
+    """An agent for calls that must end before any request."""
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        raise AssertionError(f"this call must not reach Gitea: {request.method} {request.url}")
+
+    with agent_session(mock_client(refuse)) as session:
+        yield session
 
 
 @pytest.fixture(scope="session")

@@ -1,58 +1,964 @@
 # Where Gitea's spec is wrong or silent. [definition.field] amends a body field wherever the
-# definition is used, [operationId.input] a path or query input.
+# definition is used, [operationId.input] a path or query input, or a body field for this operation.
 #
+#   name      the name for callers, where Gitea's own one misleads them
+#   type      the JSON type, where the spec's one is not what the handler parses
 #   required  true or false
 #   nullable  true if null means something other than an omitted field
 #   encoding  "base64": a caller passes plain text, the server encodes it
-#   doc       the description
+#   items     the types of a list's items; all items of one list are of the same type
+#   enum      the values that the handler knows, where it does not refuse others; of a list or a
+#             map, those of its items
+#   keys      the same for the keys of a map
+#   every_key refuse a map without some of `keys`, with this advice
+#   empty     refuse "", 0, [] and {}, with this advice
+#   needed_if { other = [values] }: refuse a call without the input if `other` has one of the values;
+#             "given" instead of the list stands for any value
+#   only_if   { other = [values] }: refuse the input unless `other` has one of the values
+#   not_with  other inputs that Gitea does not combine with this one
+#   unless_public { is = value }: without --allow-public refuse another value, and with
+#             `required = true` an omission too
+#   schema    the body of an operation whose handler reads one that the spec does not declare
+#   query     the JSON type of a query input that the handler reads and the spec does not declare
+#   doc       the description; the generator adds what `keys`, `empty` and the rules say, the server
+#             what `unless_public` does
 #   reason    what the handler does; needed for everything but `doc`
+
+[ActionsDisableWorkflow.workflow_id]
+doc = "The file name of the workflow, such as ci.yml."
+
+[ActionsDispatchWorkflow.workflow_id]
+doc = "The file name of the workflow, such as ci.yml."
+
+[ActionsEnableWorkflow.workflow_id]
+doc = "The file name of the workflow, such as ci.yml."
+
+[ActionsGetWorkflow.workflow_id]
+doc = "The file name of the workflow, such as ci.yml."
+
+[ActionsListWorkflowRuns.event]
+doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
+
+[ActionsListWorkflowRuns.exclude_pull_requests]
+doc = "Leave `pull_requests` of the full runs empty. The short ones, with brief = true, do not have it."
+
+[ActionsListWorkflowRuns.workflow_id]
+doc = "The file name of the workflow, such as ci.yml."
+
+[AddCollaboratorOption.permission]
+required = true
+reason = "Omitted, the handler grants write, also to a collaborator who had less (routers/api/v1/repo/collaborators.go)."
+
+[ApplyDiffPatchFileOptions.content]
+doc = "A unified diff as plain text, as git diff prints it; not base64."
 
 [ChangeFileOperation.content]
 encoding = "base64"
-reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
-doc = "The new content as plain text. Needed for create, update and upload."
+needed_if = { operation = ["create", "update", "upload"] }
+only_if = { operation = ["create", "update", "upload"] }
+reason = "Omitted, the handler writes an empty file, and it ignores the content of a rename (services/repository/files/update.go). The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
+doc = "The new content as plain text; \"\" makes the file empty."
+
+[ChangeFileOperation.from_path]
+needed_if = { operation = ["rename"] }
+only_if = { operation = ["update", "upload", "rename"] }
+reason = "Omitted, a rename makes an empty commit. A create would remove the file there without checking its SHA, and a delete checks the SHA of this file but removes the one at path (services/repository/files/update.go)."
+doc = "The path to move the file from."
 
 [ChangeFileOperation.sha]
-doc = "The blob SHA of the existing file. Needed for update and delete."
+needed_if = { operation = ["update", "delete"] }
+only_if = { operation = ["update", "upload", "rename", "delete"] }
+reason = "Omitted, the handler changes or deletes whatever the file holds by now; a create ignores it (services/repository/files/update.go)."
+doc = "The blob SHA of the existing file, at from_path if that is given. Without it upload replaces the file unchecked."
+
+[CreateActionWorkflowDispatch.inputs]
+doc = "Values of the inputs that the workflow declares under workflow_dispatch; other names are ignored."
+
+[CreateActionWorkflowDispatch.ref]
+doc = "A branch, or a full ref such as refs/tags/v1.0; a bare tag name or a commit SHA is not found."
+
+[CreateBranchProtectionOption.approvals_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.bypass_allowlist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.force_push_allowlist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.merge_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.push_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.rule_name]
+required = true
+reason = "The handler refuses an empty name once branch_name, which is closed, is left out (routers/api/v1/repo/branch.go)."
+doc = "A branch name or a glob such as release/*."
+
+[CreateBranchRepoOption.old_ref_name]
+doc = "Branch, tag or commit to start from. Omit it for the default branch."
 
 [CreateFileOptions.content]
 encoding = "base64"
 reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
 doc = "The content as plain text."
 
+[CreateLabelOption.color]
+doc = "Hex color of 6 or 3 digits, with or without #."
+
+[CreateOAuth2ApplicationOptions.name]
+required = true
+reason = "binding:\"Required\" in modules/structs/user_app.go."
+
+[CreateOAuth2ApplicationOptions.redirect_uris]
+required = true
+reason = "binding:\"Required\" in modules/structs/user_app.go."
+
+[CreateOrUpdateSecretOption.data]
+doc = "The value as plain text: not encrypted, not base64."
+
+[CreateOrUpdateSecretOption.description]
+required = true
+reason = "Omitted, the handler clears it on an existing secret (services/secrets/secrets.go)."
+doc = "The description, on an update the current one to keep it; \"\" for none."
+
+[CreateOrgOption.username]
+doc = "The name of the new organization."
+
+[CreateOrgOption.visibility]
+unless_public = { is = "private", required = true }
+reason = "Omitted, the handler makes a public organization (routers/api/v1/org/org.go)."
+
 [CreatePullRequestOption.base]
 required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
+
+[CreatePullRequestOption.body]
+doc = "The description as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
 
 [CreatePullRequestOption.head]
 required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
 
+[CreatePullRequestOption.labels]
+items = ["integer", "string"]
+reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo/pull.go); hooks.py turns names into IDs."
+doc = "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."
+
 [CreatePullRequestOption.title]
 required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
 
+[CreatePushMirrorOption.interval]
+doc = "A duration such as 8h0m0s; 0 turns the scheduled pushes off."
+
+[CreateReleaseOption.tag_name]
+doc = "Gitea creates the tag at target_commitish if it does not exist."
+
+[CreateReleaseOption.target_commitish]
+doc = "Branch or commit for a new tag; ignored if the tag exists."
+
+[CreateRepoOption.auto_init]
+doc = "Whether to make the first commit, with a readme."
+
+[CreateRepoOption.gitignores]
+only_if = { auto_init = [true] }
+reason = "Without auto_init no file is made (services/repository/create.go)."
+doc = "Names from ListGitignoresTemplates, comma separated."
+
+[CreateRepoOption.license]
+only_if = { auto_init = [true] }
+reason = "Without auto_init no file is made (services/repository/create.go)."
+doc = "A name from ListLicenseTemplates."
+
+[CreateRepoOption.private]
+unless_public = { is = true, required = true }
+reason = "Omitted, the handler makes a public repository (routers/api/v1/repo/repo.go)."
+
+[CreateRepoOption.readme]
+only_if = { auto_init = [true] }
+reason = "Without auto_init no file is made (services/repository/create.go)."
+doc = "A readme template such as Default."
+
+[CreateStatusOption.context]
+doc = "Name of the check. The combined state takes the latest status of each context."
+
+[CreateTagOption.message]
+doc = "Without a message the tag is lightweight."
+
+[CreateTagProtectionOption.whitelist_teams]
+doc = "Names of teams that may create and delete the tags. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateTeamOption.permission]
+not_with = ["units_map"]
+reason = "The handler ignores it beside units_map (routers/api/v1/org/team.go)."
+doc = "One permission for every unit."
+
+[CreateTeamOption.units_map]
+enum = ["none", "read", "write", "admin"]
+keys = [
+  "repo.code", "repo.issues", "repo.ext_issues", "repo.pulls", "repo.releases", "repo.wiki",
+  "repo.ext_wiki", "repo.projects", "repo.packages", "repo.actions",
+]
+empty = "pass a permission for at least one unit"
+reason = "The handler saves an unknown unit without a name and reads an unknown permission as none (routers/api/v1/org/team.go)."
+doc = "Permission for each unit, such as {\"repo.code\": \"read\"}, instead of permission."
+
 [CreateUserOption.password]
 doc = "The plain text password. Needed unless source_id names an external authentication source."
 
+[CreateUserOption.restricted]
+doc = "Whether the user sees only what it is granted as a collaborator or a member of a team, and what a visitor without an account sees."
+
+[CreateWikiPageOptions.content_base64]
+name = "content"
+required = true
+encoding = "base64"
+reason = "The handler writes what it gets: an edit without content empties the page (routers/api/v1/repo/wiki.go). The spec asks for base64; agents write text."
+doc = "The page as plain text."
+
+[CreateWikiPageOptions.title]
+required = true
+reason = "binding:\"Required\" in modules/structs/repo_wiki.go; an edit needs it too."
+doc = "The page title. On an edit, pass the current one to keep it."
+
+[EditAttachmentOptions.name]
+empty = "omit it to keep the name"
+reason = "The handler ignores an empty one (routers/api/v1/repo/issue_attachment.go)."
+
+[EditBranchProtectionOption.approvals_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.bypass_allowlist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.force_push_allowlist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.merge_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.push_whitelist_teams]
+doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditGitHookOption.content]
+required = true
+reason = "Omitted, the handler deletes the script (routers/api/v1/repo/git_hook.go)."
+doc = "The new script; \"\" turns the hook off."
+
+[EditHookOption.authorization_header]
+required = true
+reason = "Omitted, the handler clears it, and the API never shows it (routers/api/v1/utils/hook.go)."
+doc = "The value of the Authorization header to send. Gitea never shows the current one, so pass it again to keep it; \"\" removes it."
+
+[EditHookOption.branch_filter]
+required = true
+reason = "Omitted, the handler clears it (routers/api/v1/utils/hook.go)."
+doc = "Glob of branches, or the current one to keep it; \"\" for all branches."
+
+[EditHookOption.config]
+doc = "The keys to change: url and content_type (json or form), for slack also channel, username, icon_url and color. Other keys, secret too, are ignored."
+
+[EditHookOption.events]
+required = true
+enum = [
+  "create", "delete", "fork", "push", "repository", "wiki", "release", "package", "status",
+  "workflow_run", "workflow_job", "issues", "issues_only", "issue_assign", "issue_label",
+  "issue_milestone", "issue_comment", "pull_request", "pull_request_only", "pull_request_assign",
+  "pull_request_label", "pull_request_milestone", "pull_request_comment", "pull_request_review",
+  "pull_request_review_request", "pull_request_sync",
+]
+empty = "to pause the hook pass active = false"
+reason = "Omitted or empty, the handler resets the hook to push only, and it skips names that it does not know (routers/api/v1/utils/hook.go)."
+doc = "The events of the hook; they replace the old ones. issues and pull_request include all their kinds, issues_only and pull_request_only do not; an answer shows those as issues and pull_request."
+
+[EditLabelOption.color]
+doc = "Hex color of 6 or 3 digits, with or without #."
+
+[EditMilestoneOption.due_on]
+nullable = true
+reason = "null or an empty string removes the date (routers/common/deadline.go)."
+doc = "The due date; null removes it."
+
+[EditMilestoneOption.title]
+empty = "omit it to keep the title"
+reason = "The handler ignores an empty one (routers/api/v1/repo/milestone.go)."
+
+[EditOrgOption.visibility]
+unless_public = { is = "private" }
+reason = "Another value opens the organization to others."
+
+[EditPullRequestOption.base]
+empty = "omit it to keep the branch"
+reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
+
+[EditPullRequestOption.body]
+doc = "The new description as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+
+[EditPullRequestOption.labels]
+items = ["integer", "string"]
+reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo/pull.go); hooks.py turns names into IDs."
+doc = "All labels the pull request shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."
+
+[EditPullRequestOption.milestone]
+empty = "EditIssue with milestone = 0 takes a pull request off its milestone"
+reason = "The handler ignores 0 (routers/api/v1/repo/pull.go)."
+
+[EditPullRequestOption.title]
+empty = "omit it to keep the title"
+reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
+
+[EditReleaseOption.body]
+empty = "omit it to keep the text; Gitea cannot remove it"
+reason = "The handler ignores an empty one (routers/api/v1/repo/release.go)."
+
+[EditReleaseOption.name]
+empty = "omit it to keep the title; Gitea cannot remove it"
+reason = "The handler ignores an empty one (routers/api/v1/repo/release.go)."
+
+[EditReleaseOption.tag_name]
+empty = "omit it to keep the tag"
+reason = "The handler ignores an empty one (routers/api/v1/repo/release.go)."
+
+[EditReleaseOption.target_commitish]
+empty = "omit it to keep the target"
+reason = "The handler ignores an empty one (routers/api/v1/repo/release.go)."
+
+[EditRepoOption.default_branch]
+empty = "omit it to keep the branch"
+reason = "The handler ignores a branch that does not exist (routers/api/v1/repo/repo.go)."
+doc = "The new default branch; it must exist, except in an empty repository."
+
+[EditRepoOption.default_merge_style]
+enum = ["merge", "rebase", "rebase-merge", "squash", "fast-forward-only"]
+reason = "The handler saves any text (routers/api/v1/repo/repo.go)."
+doc = "The merge style that a pull request offers first."
+
+[EditRepoOption.enable_prune]
+doc = "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."
+
 [EditRepoOption.external_tracker]
-doc = "Gitea ignores it unless the same call has has_issues = true."
+only_if = { has_issues = [true] }
+reason = "The handler ignores it without has_issues (routers/api/v1/repo/repo.go)."
+doc = "An issue tracker outside of Gitea. Without internal_tracker it also turns the built-in one off, and the settings of that one are lost."
 
 [EditRepoOption.external_wiki]
-doc = "Gitea ignores it unless the same call has has_wiki = true."
+only_if = { has_wiki = [true] }
+reason = "The handler ignores it without has_wiki (routers/api/v1/repo/repo.go)."
+doc = "A wiki outside of Gitea, instead of the built-in one."
+
+[EditRepoOption.has_issues]
+doc = "Whether the repository has issues. true without external_tracker turns the built-in tracker on and removes an external one with its settings."
+
+[EditRepoOption.has_wiki]
+doc = "Whether the repository has a wiki. true without external_wiki turns the built-in wiki on and removes an external one."
 
 [EditRepoOption.internal_tracker]
-doc = "Gitea ignores it unless the same call has has_issues = true, and turns off what it omits."
+only_if = { has_issues = [true] }
+reason = "The handler ignores it without has_issues (routers/api/v1/repo/repo.go)."
+doc = "Settings of the built-in issue tracker; they replace the old ones."
+
+[EditRepoOption.mirror_interval]
+doc = "Time between two syncs of a pull mirror, such as 8h30m0s; 0 turns them off. Refused for another repository."
+
+[EditRepoOption.mirror_password]
+doc = "Password at the source of a pull mirror. Refused for another repository."
+
+[EditRepoOption.mirror_token]
+doc = "Access token at the source of a pull mirror. Refused for another repository."
+
+[EditRepoOption.mirror_username]
+doc = "Username at the source of a pull mirror. Refused for another repository."
+
+[EditRepoOption.private]
+unless_public = { is = true }
+reason = "false opens the repository to others."
+doc = "true makes the repository private, false public. Gitea ignores it for a fork, which is as private as the repository it comes from. Refused with 422 if the organization lets only its owners change it."
+
+[EditRepoOption.projects_mode]
+only_if = { has_projects = [true] }
+reason = "The handler ignores it without has_projects (routers/api/v1/repo/repo.go)."
+
+[EditTagProtectionOption.whitelist_teams]
+doc = "Names of teams that may create and delete the tags. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditTeamOption.permission]
+not_with = ["units_map"]
+reason = "The handler ignores it beside units_map (routers/api/v1/org/team.go)."
+doc = "One permission for every unit."
+
+[EditTeamOption.units_map]
+enum = ["none", "read", "write", "admin"]
+keys = [
+  "repo.code", "repo.issues", "repo.ext_issues", "repo.pulls", "repo.releases", "repo.wiki",
+  "repo.ext_wiki", "repo.projects", "repo.packages", "repo.actions",
+]
+every_key = "the map replaces the old one, so pass the current permissions too, and none for no access"
+reason = "The handler takes the access to a unit that is left out, saves an unknown unit without a name and reads an unknown permission as none (routers/api/v1/org/team.go)."
+doc = "Permission for each unit, such as {\"repo.code\": \"read\", ...}, instead of permission. OrgGetTeam shows the current ones; a unit that it leaves out has none."
+
+[EditUserOption.max_repo_creation]
+doc = "How many repositories the user may own: 0 for none, -1 for the default of the server. It does not stop forks, unless the server has ALLOW_FORK_WITHOUT_MAXIMUM_LIMIT = false. Gitea never shows the value."
+
+[EditUserOption.restricted]
+doc = "Whether the user sees only what it is granted as a collaborator or a member of a team, and what a visitor without an account sees."
 
 [EditUserOption.source_id]
 required = false
 reason = "The handler takes 0, which is also what an omitted field reads as, for \"unchanged\"."
 doc = "The authentication source to move the user to. 0 changes nothing."
 
+[ExternalTracker.external_tracker_format]
+required = true
+reason = "The handler replaces the whole object (routers/api/v1/repo/repo.go)."
+doc = "URL of an issue, with the placeholders {user}, {repo} and {index}; \"\" for none."
+
+[ExternalTracker.external_tracker_regexp_pattern]
+required = true
+reason = "The handler replaces the whole object (routers/api/v1/repo/repo.go)."
+doc = "What an issue name matches in the style regexp; \"\" for the other styles."
+
+[ExternalTracker.external_tracker_style]
+required = true
+enum = ["numeric", "alphanumeric", "regexp"]
+reason = "The handler replaces the whole object and saves any text (routers/api/v1/repo/repo.go)."
+doc = "How the tracker names an issue."
+
+[ExternalTracker.external_tracker_url]
+required = true
+reason = "The handler refuses an empty one (routers/api/v1/repo/repo.go)."
+
+[ExternalWiki.external_wiki_url]
+required = true
+reason = "The handler refuses an empty one (routers/api/v1/repo/repo.go)."
+
+[GenerateRepoOption.private]
+unless_public = { is = true, required = true }
+reason = "Omitted, the handler makes a public repository (routers/api/v1/repo/repo.go)."
+
+[GetAnnotatedTag.sha]
+doc = "SHA of the tag object, the id of an annotated tag in RepoListTags; not a commit SHA."
+
+[GetBlob.sha]
+doc = "SHA of the blob, from RepoGetContents or GetTree; not of a commit."
+
+[GetWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[InternalTracker.allow_only_contributors_to_track_time]
+required = true
+reason = "The handler replaces the whole object and turns off what is omitted (routers/api/v1/repo/repo.go)."
+
+[InternalTracker.enable_issue_dependencies]
+required = true
+reason = "The handler replaces the whole object and turns off what is omitted (routers/api/v1/repo/repo.go)."
+
+[InternalTracker.enable_time_tracker]
+required = true
+reason = "The handler replaces the whole object and turns off what is omitted (routers/api/v1/repo/repo.go)."
+
+[IssueLabelsOption.labels]
+required = true
+items = ["integer", "string"]
+reason = "routers/api/v1/repo/issue_label.go takes label IDs or names, not both; omitted, a replace removes every label."
+doc = "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."
+
+[MigrateRepoOptions.issues]
+doc = "Ignored with service git and with mirror."
+
+[MigrateRepoOptions.labels]
+doc = "Ignored with service git and with mirror."
+
+[MigrateRepoOptions.milestones]
+doc = "Ignored with service git and with mirror."
+
+[MigrateRepoOptions.mirror]
+doc = "Keep a pull mirror that follows the source."
+
+[MigrateRepoOptions.mirror_interval]
+doc = "A duration such as 8h0m0s; 0 turns the scheduled syncs off."
+
+[MigrateRepoOptions.private]
+unless_public = { is = true, required = true }
+reason = "Omitted, the handler makes a public repository (routers/api/v1/repo/migrate.go)."
+doc = "Whether the repository is private."
+
+[MigrateRepoOptions.pull_requests]
+doc = "Ignored with service git and with mirror."
+
+[MigrateRepoOptions.releases]
+doc = "Ignored with service git and with mirror."
+
+[MigrateRepoOptions.repo_name]
+doc = "Name of the new repository, without an owner."
+
+[MigrateRepoOptions.service]
+doc = "Kind of the source. git, the default, imports no issues, pull requests, labels, milestones or releases."
+
+[PullReviewRequestOptions.reviewers]
+doc = "Usernames."
+
+[PullReviewRequestOptions.team_reviewers]
+doc = "Team names."
+
+[RepoTopicOptions.topics]
+required = true
+reason = "Omitted, the handler removes all topics (routers/api/v1/repo/topic.go)."
+doc = "All topics the repository shall have; [] removes them."
+
+[UpdateBranchProtectionPriories.ids]
+doc = "Rule IDs in the order of evaluation. The API does not return them: only the branch settings page of the web UI has them."
+
 [UpdateFileOptions.content]
 encoding = "base64"
 reason = "The spec asks for base64; agents write text, and encoding it by hand costs tokens and errors."
 doc = "The new content as plain text."
 
+[UpdateFileOptions.from_path]
+only_if = { sha = "given" }
+reason = "Without sha the handler creates the file and removes the one at from_path unchecked (routers/api/v1/repo/file.go)."
+doc = "The path to move the file from; sha is then of the file there."
+
+[UpdateVariableOption.description]
+required = true
+reason = "Omitted, the handler clears it (routers/api/v1/repo/action.go)."
+doc = "The new description, or the current one to keep it; \"\" clears it."
+
+[UpdateVariableOption.name]
+empty = "omit it to keep the name"
+reason = "The handler takes an empty name for an omitted one (routers/api/v1/repo/action.go)."
+doc = "A new name for the variable."
+
+[UserBadgeOption.badge_slugs]
+doc = "Badge slugs, as AdminListUserBadges shows them."
+
+[UserSettingsOptions.diff_view_style]
+enum = ["unified", "split"]
+reason = "The handler saves any text (routers/api/v1/user/settings.go)."
+
+[UserSettingsOptions.language]
+doc = "A locale of this server, such as en-US. Gitea saves any text without checking it, and its API does not list the locales."
+
+[UserSettingsOptions.theme]
+doc = "A theme of this server, such as gitea-auto. Gitea saves any text without checking it, and its API does not list the themes."
+
+[adminCronRun.task]
+doc = "The name of a task from AdminCronList."
+
+[approveWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[cancelWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[createOrgVariable.variablename]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[createRepoVariable.variablename]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[createUserVariable.variablename]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[deleteActionRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[deleteAdminRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[deleteArtifact.artifact_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[deleteOrgRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[deleteRepoRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[deleteUserRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[forceCancelWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[getAdminRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[getAdminRunners.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getAdminRunners.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getArtifact.artifact_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[getArtifacts.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 artifacts without it (routers/api/v1/repo/action.go)."
+
+[getArtifacts.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 artifacts without it (routers/api/v1/repo/action.go)."
+
+[getArtifactsOfRun.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 artifacts without it (routers/api/v1/repo/action.go)."
+
+[getArtifactsOfRun.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 artifacts without it (routers/api/v1/repo/action.go)."
+
+[getArtifactsOfRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[getLabelTemplateInfo.name]
+doc = "A name from ListLabelTemplates."
+
+[getOrgRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[getOrgRunners.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getOrgRunners.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getOrgWorkflowRuns.event]
+doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
+
+[getRepoRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[getRepoRunners.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getRepoRunners.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getUserRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[getUserRunners.limit]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getUserRunners.page]
+query = "integer"
+reason = "The handler reads it with utils.GetListOptions and serves 30 runners without it (routers/api/v1/shared/runners.go)."
+
+[getUserWorkflowRuns.event]
+doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
+
+[getWorkflowJob.job_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+doc = "A job id from ListWorkflowRunJobs."
+
+[getWorkflowRunAttempt.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[getWorkflowRuns.event]
+doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
+
+[getWorkflowRuns.exclude_pull_requests]
+doc = "Leave `pull_requests` of the full runs empty. The short ones, with brief = true, do not have it."
+
+[issueAddLabel.labels]
+empty = "pass a label to add"
+reason = "The handler adds nothing and answers with success (routers/api/v1/repo/issue_label.go)."
+
+[issueDeleteIssueAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueDeleteIssueCommentAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueDeleteLabel.id]
+doc = "The id of the label, not its name."
+
+[issueEditIssueAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueEditIssueCommentAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueEditLabel.id]
+doc = "The id of the label, not its name."
+
+[issueGetIssueAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueGetIssueCommentAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[issueGetLabel.id]
+doc = "The id of the label, not its name."
+
+[issueGetMilestonesList.state]
+enum = ["open", "closed", "all"]
+reason = "The handler takes an unknown one for open (routers/api/v1/repo/milestone.go)."
+doc = "State of the milestones. Default: open."
+
+[issueListBlocks.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[issueListIssueDependencies.index]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[issueListIssues.labels]
+empty = "omit it to not filter by it"
+reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
+doc = "Comma separated names of labels of the repository: issues that have all of them. A label of its organization is refused: IssueSearchIssues knows those."
+
+[issueListIssues.milestones]
+empty = "omit it to not filter by it"
+reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
+doc = "Comma separated names or IDs of milestones of the repository: issues in any of them."
+
+[issueListIssues.q]
+doc = "Search string. Gitea looks it up in an index: an issue changed a moment ago may be missing."
+
+[issueRemoveLabel.id]
+doc = "The id of the label, not its name."
+
+[issueReplaceLabels.labels]
+doc = "All labels the issue shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."
+
+[issueSearchIssues.labels]
+empty = "omit it to not filter by it"
+reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
+doc = "Comma separated names of labels: issues that have any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped."
+
+[issueSearchIssues.milestones]
+empty = "omit it to not filter by it"
+reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
+doc = "Comma separated names of milestones: issues in any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped."
+
+[issueSearchIssues.q]
+doc = "Search string. Gitea looks it up in an index: an issue changed a moment ago may be missing."
+
+[linkPackage.repo_name]
+doc = "Name of the repository, without an owner; it must belong to the owner of the package."
+
+[listAdminWorkflowRuns.event]
+doc = "Name of the event that started the run, such as push or pull_request. Gitea has no closed list and answers an unknown name with an empty list."
+
+[listWorkflowRunAttemptJobs.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[listWorkflowRunJobs.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[moveIssuePin.position]
+doc = "The new position, from 1."
+
+[notifyGetList.status-types]
+enum = ["unread", "read", "pinned"]
+not_with = ["all"]
+reason = "The handler skips unknown ones, with none left it takes all notifications, and beside all it ignores the input (routers/api/v1/notify/notifications.go)."
+doc = "Show the notifications in these states. Default: unread and pinned."
+
+[notifyGetRepoList.status-types]
+enum = ["unread", "read", "pinned"]
+not_with = ["all"]
+reason = "The handler skips unknown ones, with none left it takes all notifications, and beside all it ignores the input (routers/api/v1/notify/notifications.go)."
+doc = "Show the notifications in these states. Default: unread and pinned."
+
+[notifyGetThread.id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[notifyReadList.all]
+type = "boolean"
+reason = "The handler parses a boolean and takes any other text for false (routers/api/v1/notify/user.go)."
+doc = "Mark all notifications, whatever their state. Default: false."
+
+[notifyReadList.status-types]
+enum = ["unread", "read", "pinned"]
+not_with = ["all"]
+reason = "The handler skips unknown ones, with none left it takes all notifications, and beside all it ignores the input (routers/api/v1/notify/notifications.go)."
+doc = "Mark the notifications in these states. Default: unread."
+
+[notifyReadList.to-status]
+enum = ["unread", "read", "pinned"]
+reason = "The handler takes an unknown one for read (routers/api/v1/notify/user.go)."
+doc = "The state to mark them as. Default: read."
+
+[notifyReadRepoList.all]
+type = "boolean"
+reason = "The handler parses a boolean and takes any other text for false (routers/api/v1/notify/user.go)."
+doc = "Mark all notifications, whatever their state. Default: false."
+
+[notifyReadRepoList.status-types]
+enum = ["unread", "read", "pinned"]
+not_with = ["all"]
+reason = "The handler skips unknown ones, with none left it takes all notifications, and beside all it ignores the input (routers/api/v1/notify/notifications.go)."
+doc = "Mark the notifications in these states. Default: unread."
+
+[notifyReadRepoList.to-status]
+enum = ["unread", "read", "pinned"]
+reason = "The handler takes an unknown one for read (routers/api/v1/notify/user.go)."
+doc = "The state to mark them as. Default: read."
+
+[notifyReadThread.id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[notifyReadThread.to-status]
+enum = ["unread", "read", "pinned"]
+reason = "The handler takes an unknown one for read (routers/api/v1/notify/user.go)."
+doc = "The state to mark it as. Default: read."
+
+[orgDeleteLabel.id]
+doc = "The id of the label, not its name."
+
+[orgEditLabel.id]
+doc = "The id of the label, not its name."
+
+[orgGetLabel.id]
+doc = "The id of the label, not its name."
+
+[repoCreatePullReviewCommentReply.id]
+doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
+
+[repoDeleteGitHook.id]
+doc = "The name of the hook: pre-receive, update or post-receive."
+
+[repoDeletePushMirror.name]
+doc = "The remote_name from RepoListPushMirrors, not the URL."
+
+[repoDeleteReleaseAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[repoEditGitHook.id]
+doc = "The name of the hook: pre-receive, update or post-receive."
+
+[repoEditReleaseAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[repoGetAllCommits.files]
+doc = "Include the files that each commit affects. Omitted, only the full commits have them."
+
+[repoGetAllCommits.stat]
+doc = "Include the number of added and deleted lines of each commit. Omitted, only the full commits have it."
+
+[repoGetAllCommits.verification]
+doc = "Include the verification of the signature of each commit. Omitted, only the full commits have it."
+
+[repoGetContentsExt.filepath]
+required = false
+reason = "Gitea also serves contents-ext without a path, for the root (routers/api/v1/api.go)."
+doc = "Path of a directory, file, symlink or submodule. Omit it for the root."
+
+[repoGetGitHook.id]
+doc = "The name of the hook: pre-receive, update or post-receive."
+
+[repoGetPushMirrorByRemoteName.name]
+doc = "The remote_name from RepoListPushMirrors, not the URL."
+
 [repoGetRawFile.filepath]
 doc = "Path of the file in the repository."
+
+[repoGetReleaseAttachment.attachment_id]
+doc = "The id of the attachment, not its uuid."
+
+[repoResolvePullReviewComment.id]
+doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
+
+[repoUnresolvePullReviewComment.id]
+doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
+
+[rerunFailedWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[rerunWorkflowJob.job_id]
+doc = "A job id from ListWorkflowRunJobs."
+
+[rerunWorkflowJob.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[rerunWorkflowRun.run]
+doc = "The id of the run from GetWorkflowRuns, not its run_number."
+
+[updateAdminRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[updateOrgRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[updateOrgSecret.secretname]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[updateRepoRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[updateRepoSecret.secretname]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[updateUserRunner.runner_id]
+type = "integer"
+reason = "The handler parses it as an int64 path parameter."
+
+[updateUserSecret.secretname]
+doc = "Letters, digits and underscores; CI and the prefixes GITEA_ and GITHUB_ are refused."
+
+[userCurrentDeleteGPGKey.id]
+doc = "The numeric id from UserCurrentListGPGKeys, not the hex key_id."
+
+[userCurrentDeleteKey.id]
+doc = "The numeric id from UserCurrentListKeys, not the fingerprint."
+
+[userCurrentGetGPGKey.id]
+doc = "The numeric id from UserCurrentListGPGKeys, not the hex key_id."
+
+[userCurrentGetKey.id]
+doc = "The numeric id from UserCurrentListKeys, not the fingerprint."
+
+[userListActivityFeeds.only-performed-by]
+doc = "Only what this user did. Otherwise also what others did in repositories the user watches."
+
+[userSearch.q]
+doc = "Part of a username or of a full name."
+
+[userUpdateOAuth2Application.confidential_client]
+required = true
+reason = "Omitted, the handler turns it off (routers/api/v1/user/app.go)."
+doc = "Whether the client is confidential; pass the current value to keep it."
+
+[userUpdateOAuth2Application.redirect_uris]
+empty = "an update cannot remove the last address, Gitea would keep the old ones"
+reason = "The update skips an empty list (models/auth/oauth2.go)."
+doc = "All allowed redirect URIs; they replace the old ones."
+
+[userUpdateOAuth2Application.skip_secondary_authorization]
+required = true
+reason = "Omitted, the handler turns it off (routers/api/v1/user/app.go)."
+doc = "Whether to skip secondary authorization; pass the current value to keep it."
+
+[userVerifyGPGKey.body]
+schema = { required = ["key_id", "armored_signature"], properties = { key_id = { type = "string", description = "The hex key_id of the key, as UserCurrentListGPGKeys shows it." }, armored_signature = { type = "string", description = "An armored detached signature of the token from GetVerificationToken: echo -n TOKEN | gpg --armor --detach-sign -u KEY_ID" } } }
+reason = "The handler binds api.VerifyGPGKeyOption (routers/api/v1/user/gpg_key.go), the swagger comment declares no parameters."

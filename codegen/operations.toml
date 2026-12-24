@@ -3,21 +3,106 @@
 #
 #   group     the tool that serves it: a decision about its effect, not the HTTP verb
 #   endpoint  the operationId, for an additional operation
+#   renamed   why the only operation of the endpoint is not named after it
 #   doc       the description, where the spec's one does not fit
-#   closed    inputs a caller does not get, with the reason
+#   closed    inputs a caller does not get, with the reason: the refusal of such an input shows it
+#   amend     amendments for this operation only, in the terms of amendments.toml
 #   fixed     inputs the server always sends, as JSON
 #   extra     inputs the server handles itself, for a hook in hooks.py
 #   response  "text" for a file that the spec declares as bytes
 #   page_size return one page of this size by default, for a list too long to return whole
+#   whole     true to read all pages of an answer whose other fields hold for its list only;
+#             `page` and `limit` are then closed
+#   end       what tells the last page where X-Total-Count does not, see `End` in client.py
+#   redirects true if the handler itself redirects; any other redirect is an error
+
+[AcceptRepoTransfer]
+group = "gitea_admin_write"
+doc = "Accept a repo transfer.\n\nowner and repo still name it under the old owner."
+
+[ActionsDisableWorkflow]
+group = "gitea_write"
+
+[ActionsDispatchWorkflow]
+group = "gitea_execute"
+
+[ActionsEnableWorkflow]
+group = "gitea_write"
+
+[ActionsGetWorkflow]
+group = "gitea_read"
+
+[ActionsListRepositoryWorkflows]
+group = "gitea_read"
+
+[ActionsListWorkflowRuns]
+group = "gitea_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[AdminAddUserBadges]
+group = "gitea_admin_write"
+
+[AdminAdoptRepository]
+group = "gitea_admin_write"
+
+[AdminCreateOrg]
+group = "gitea_admin_write"
+
+[AdminCreatePublicKey]
+group = "gitea_admin_write"
+
+[AdminCreateRepo]
+group = "gitea_admin_write"
+
+[AdminCreateRunnerRegistrationToken]
+group = "gitea_admin_write"
 
 [AdminCreateUser]
+group = "gitea_admin_write"
+
+[AdminCronList]
+group = "gitea_admin_read"
+
+[AdminCronRun]
+group = "gitea_admin_write"
+
+[AdminDeleteHook]
+group = "gitea_admin_write"
+
+[AdminDeleteUnadoptedRepository]
 group = "gitea_admin_write"
 
 [AdminDeleteUser]
 group = "gitea_admin_write"
 
+[AdminDeleteUserBadges]
+group = "gitea_admin_write"
+
+[AdminDeleteUserPublicKey]
+group = "gitea_admin_write"
+
+[AdminEditHook]
+group = "gitea_admin_write"
+
 [AdminEditUser]
 group = "gitea_admin_write"
+
+[AdminGetAllEmails]
+group = "gitea_admin_read"
+
+[AdminGetAllOrgs]
+group = "gitea_admin_read"
+
+[AdminGetHook]
+group = "gitea_admin_read"
+
+[AdminListHooks]
+group = "gitea_admin_read"
+doc = "List system's webhooks.\n\nSystem hooks fire for every repository; default ones are copied into new repositories."
+
+[AdminListPackages]
+group = "gitea_admin_read"
 
 [AdminListRepos]
 group = "gitea_admin_read"
@@ -26,16 +111,305 @@ doc = """List the repositories of the whole instance.
 
 It is a search with the server's token: for an admin it covers private repositories too."""
 
+[AdminListUserBadges]
+group = "gitea_admin_read"
+
 [AdminRenameUser]
 group = "gitea_admin_write"
 
+[AdminSearchEmails]
+group = "gitea_admin_read"
+
 [AdminSearchUsers]
 group = "gitea_admin_read"
+
+[AdminUnadoptedList]
+group = "gitea_admin_read"
+
+[ApproveWorkflowRun]
+group = "gitea_execute"
+doc = "Approve a workflow run that requires approval.\n\nAnswers in the compact form. Such as a run of a pull request from a fork."
+
+[CancelWorkflowRun]
+group = "gitea_execute"
+doc = "Cancel a workflow run and its jobs.\n\nAnswers in the compact form."
+
+[CreateCurrentUserRepo]
+group = "gitea_write"
+
+[CreateFork]
+group = "gitea_write"
+doc = "Fork a repository.\n\nThe fork is as private as the repository it comes from. So a server without --allow-public refuses to fork a public one."
+
+[CreateOrgRepo]
+group = "gitea_write"
+
+[CreateOrgRepoDeprecated]
+group = "gitea_write"
+doc = "Create a repository in an organization.\n\nGitea deprecates it: use CreateOrgRepo."
+
+[CreateOrgVariable]
+group = "gitea_write"
+
+[CreateRepoVariable]
+group = "gitea_write"
+
+[CreateUserVariable]
+group = "gitea_write"
+
+[DeleteActionRun]
+group = "gitea_delete"
+
+[DeleteAdminRunner]
+group = "gitea_admin_write"
+
+[DeleteArtifact]
+group = "gitea_delete"
+
+[DeleteCurrentToken]
+group = "gitea_admin_write"
+doc = "Delete the currently authenticated token.\n\nEvery later call of this server fails until it gets a new token."
+
+[DeleteOrgRunner]
+group = "gitea_delete"
+
+[DeleteOrgSecret]
+group = "gitea_delete"
+
+[DeleteOrgVariable]
+group = "gitea_delete"
+
+[DeletePackage]
+group = "gitea_delete"
+doc = "Delete a package.\n\nAll its versions go with it; DeletePackageVersion deletes one."
+
+[DeletePackageVersion]
+group = "gitea_delete"
+
+[DeleteRepoRunner]
+group = "gitea_delete"
+
+[DeleteRepoSecret]
+group = "gitea_delete"
+
+[DeleteRepoVariable]
+group = "gitea_delete"
+
+[DeleteUserRunner]
+group = "gitea_delete"
+
+[DeleteUserSecret]
+group = "gitea_delete"
+
+[DeleteUserVariable]
+group = "gitea_delete"
+
+[ForceCancelWorkflowRun]
+group = "gitea_execute"
+doc = "Force-cancel a workflow run\n\nCancels a workflow run without waiting for its runners to acknowledge the cancellation. The jobs are marked cancelled at once and anything a runner reports for them afterwards is discarded. Only use this endpoint when the workflow run does not respond to `POST /repos/{owner}/{repo}/actions/runs/{run}/cancel`.\n\nAnswers in the compact form."
+
+[GenerateRepo]
+group = "gitea_write"
+
+[GetAdminRunner]
+group = "gitea_admin_read"
+
+[GetAdminRunners]
+group = "gitea_admin_read"
+
+[GetAnnotatedTag]
+group = "gitea_read"
+
+[GetArtifact]
+group = "gitea_read"
+
+[GetArtifacts]
+group = "gitea_read"
+page_size = 20
+doc = "Lists all artifacts for a repository.\n\nOnly artifacts of upload-artifact v4 and later are listed."
+
+[GetArtifactsOfRun]
+group = "gitea_read"
+doc = "Lists all artifacts for a repository run.\n\nOnly artifacts of upload-artifact v4 and later are listed."
+
+[GetBlob]
+group = "gitea_read"
+
+[GetCurrentToken]
+group = "gitea_read"
+doc = "Get the currently authenticated token.\n\nIt shows the scopes: what this server is allowed to do."
+
+[GetGeneralAPISettings]
+group = "gitea_read"
+doc = "Get instance's global settings for api.\n\nmax_response_items caps the limit of every list."
+
+[GetGeneralAttachmentSettings]
+group = "gitea_read"
+
+[GetGeneralRepositorySettings]
+group = "gitea_read"
+
+[GetGeneralUISettings]
+group = "gitea_read"
+
+[GetGitignoreTemplateInfo]
+group = "gitea_read"
+
+[GetLabelTemplateInfo]
+group = "gitea_read"
+
+[GetLatestPackageVersion]
+group = "gitea_read"
+
+[GetLicenseTemplateInfo]
+group = "gitea_read"
+
+[GetOrgRunner]
+group = "gitea_read"
+
+[GetOrgRunners]
+group = "gitea_read"
+
+[GetOrgVariable]
+group = "gitea_read"
+
+[GetOrgVariablesList]
+group = "gitea_read"
+
+[GetOrgWorkflowJobs]
+group = "gitea_read"
+doc = "Get org-level workflow jobs.\n\nAnswers in the compact form."
+page_size = 20
+
+[GetOrgWorkflowRuns]
+group = "gitea_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[GetPackage]
+group = "gitea_read"
+
+[GetRepoRunner]
+group = "gitea_read"
+
+[GetRepoRunners]
+group = "gitea_read"
+
+[GetRepoVariable]
+group = "gitea_read"
+
+[GetRepoVariablesList]
+group = "gitea_read"
+
+[GetSigningKey]
+group = "gitea_read"
+
+[GetSigningKeySSH]
+group = "gitea_read"
+
+[GetTree]
+group = "gitea_read"
+page_size = 1000
+end = "truncated"
+
+[GetUserRunner]
+group = "gitea_read"
+
+[GetUserRunners]
+group = "gitea_read"
+
+[GetUserSettings]
+group = "gitea_read"
+
+[GetUserVariable]
+group = "gitea_read"
+
+[GetUserVariablesList]
+group = "gitea_read"
+
+[GetUserWorkflowJobs]
+group = "gitea_read"
+doc = "Get workflow jobs.\n\nAnswers in the compact form. Of the repositories you own, not those of your organizations."
+page_size = 20
+
+[GetUserWorkflowRuns]
+group = "gitea_read"
+doc = "Get workflow runs.\n\nOf the repositories you own, not those of your organizations."
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[GetVerificationToken]
+group = "gitea_read"
+doc = "Get a Token to verify.\n\nSign it with the GPG key and pass the signature to UserVerifyGPGKey."
+
+[GetWorkflowJob]
+group = "gitea_read"
+doc = "Gets a specific workflow job for a workflow run.\n\nAnswers in the compact form."
+
+[GetWorkflowRun]
+group = "gitea_read"
+doc = "Gets a specific workflow run.\n\nAnswers in the compact form."
+
+[GetWorkflowRunAttempt]
+group = "gitea_read"
+doc = "Gets a specific workflow run attempt.\n\nAnswers in the compact form."
 
 [GetWorkflowRuns]
 group = "gitea_read"
 page_size = 20
 extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[IssueAddAssignees]
+group = "gitea_write"
+
+[IssueAddLabel]
+group = "gitea_write"
+
+[IssueAddSubscription]
+group = "gitea_write"
+
+[IssueAddTime]
+group = "gitea_write"
+
+[IssueCheckAssignee]
+group = "gitea_read"
+doc = "Check if a user can be assigned to an issue.\n\nSuccess means yes, a 404 error means no."
+
+[IssueCheckSubscription]
+group = "gitea_read"
+doc = "Check if user is subscribed to an issue.\n\nIt is about the authenticated user; IssueSubscriptions lists all subscribers."
+
+[IssueClearLabels]
+group = "gitea_delete"
+
+[IssueCreateComment]
+group = "gitea_write"
+
+[IssueCreateLabel]
+group = "gitea_write"
+
+[IssueCreateMilestone]
+group = "gitea_write"
+
+[IssueDelete]
+group = "gitea_delete"
+doc = "Delete an issue.\n\nIts comments go with it. To close an issue, set its state to closed instead."
+
+[IssueDeleteComment]
+group = "gitea_delete"
+
+[IssueDeleteCommentDeprecated]
+group = "gitea_delete"
+doc = "Delete a comment.\n\nGitea deprecates it: use IssueDeleteComment."
+
+[IssueDeleteCommentReaction]
+group = "gitea_delete"
+
+[IssueDeleteIssueAttachment]
+group = "gitea_delete"
+
+[IssueDeleteIssueCommentAttachment]
+group = "gitea_delete"
 
 [IssueDeleteIssueDeadline]
 group = "gitea_delete"
@@ -43,9 +417,113 @@ endpoint = "issueEditIssueDeadline"
 doc = "Delete the deadline of an issue."
 fixed.due_date = "null"
 
+[IssueDeleteIssueReaction]
+group = "gitea_delete"
+
+[IssueDeleteLabel]
+group = "gitea_delete"
+
+[IssueDeleteMilestone]
+group = "gitea_delete"
+
+[IssueDeleteStopWatch]
+group = "gitea_delete"
+
+[IssueDeleteSubscription]
+group = "gitea_delete"
+
+[IssueDeleteTime]
+group = "gitea_delete"
+
+[IssueEditComment]
+group = "gitea_write"
+
+[IssueEditCommentDeprecated]
+group = "gitea_write"
+doc = "Edit a comment.\n\nGitea deprecates it: use IssueEditComment."
+
+[IssueEditIssueAttachment]
+group = "gitea_write"
+
+[IssueEditIssueCommentAttachment]
+group = "gitea_write"
+
 [IssueEditIssueDeadline]
 group = "gitea_write"
 doc = "Set the deadline of an issue. Only the date counts, the time of day is ignored."
+
+[IssueEditLabel]
+group = "gitea_write"
+
+[IssueEditMilestone]
+group = "gitea_write"
+
+[IssueGetComment]
+group = "gitea_read"
+
+[IssueGetCommentReactions]
+group = "gitea_read"
+
+[IssueGetComments]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full comments." }
+
+[IssueGetCommentsAndTimeline]
+group = "gitea_read"
+doc = """List all comments and events on an issue.
+
+The end is not certain. Gitea leaves out code comments of reviews and references from
+repositories that the token cannot read, and it does not tell how many it left out: a page can
+be short or empty before the end. Without page the list is read until 3 empty pages of 50 in a row.
+With page there is always a `next`; several empty pages in a row most likely are the end."""
+end = "unknown"
+
+[IssueGetIssue]
+group = "gitea_read"
+
+[IssueGetIssueAttachment]
+group = "gitea_read"
+doc = "Get an issue attachment.\n\nIts metadata; browser_download_url has the content."
+
+[IssueGetIssueCommentAttachment]
+group = "gitea_read"
+doc = "Get a comment attachment.\n\nIts metadata; browser_download_url has the content."
+
+[IssueGetIssueReactions]
+group = "gitea_read"
+
+[IssueGetLabel]
+group = "gitea_read"
+
+[IssueGetLabels]
+group = "gitea_read"
+
+[IssueGetMilestone]
+group = "gitea_read"
+
+[IssueGetMilestonesList]
+group = "gitea_read"
+
+[IssueGetRepoComments]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full comments." }
+
+[IssueListBlocks]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
+doc = "List issues that are blocked by this issue.\n\nThose in repositories that the token cannot read are left out."
+closed.page = "Gitea does not tell where the list ends; the server asks for all of it at once."
+fixed.limit = "1000000"
+
+[IssueListIssueAttachments]
+group = "gitea_read"
+doc = "List issue's attachments.\n\nThose of the issue itself; IssueListIssueCommentAttachments lists those of a comment."
+
+[IssueListIssueCommentAttachments]
+group = "gitea_read"
+
+[IssueListIssueDependencies]
+group = "gitea_read"
 
 [IssueListIssues]
 group = "gitea_read"
@@ -53,28 +531,632 @@ doc = "List a repository's issues and pull requests."
 page_size = 20
 extra.brief = { type = "bool", default = true, doc = "false returns full issues; a brief one has the text of the <brief> tag of its body." }
 
+[IssueListLabels]
+group = "gitea_read"
+
+[IssueLockIssue]
+group = "gitea_write"
+
+[IssuePostCommentReaction]
+group = "gitea_write"
+
+[IssuePostIssueReaction]
+group = "gitea_write"
+
+[IssueRemoveAssignees]
+group = "gitea_delete"
+
+[IssueRemoveLabel]
+group = "gitea_delete"
+
+[IssueReplaceLabels]
+group = "gitea_write"
+
+[IssueResetTime]
+group = "gitea_delete"
+doc = "Reset a tracked time of an issue.\n\nIt deletes all of your tracked time on the issue; IssueDeleteTime deletes one entry."
+
+[IssueSearchIssues]
+group = "gitea_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
+
+[IssueStartStopWatch]
+group = "gitea_write"
+
+[IssueStopStopWatch]
+group = "gitea_write"
+
+[IssueSubscriptions]
+group = "gitea_read"
+
+[IssueTrackedTimes]
+group = "gitea_read"
+
+[IssueUnlockIssue]
+group = "gitea_delete"
+
+[LinkPackage]
+group = "gitea_write"
+doc = "Link a package to a repository.\n\nThe repository must belong to the owner of the package. A package that has a link is refused: unlink it first."
+
+[ListActionTasks]
+group = "gitea_read"
+page_size = 20
+
+[ListAdminWorkflowJobs]
+group = "gitea_admin_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full job objects." }
+
+[ListAdminWorkflowRuns]
+group = "gitea_admin_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full run objects." }
+
+[ListForks]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[ListGitignoresTemplates]
+group = "gitea_read"
+
+[ListLabelTemplates]
+group = "gitea_read"
+
+[ListLicenseTemplates]
+group = "gitea_read"
+
+[ListPackageFiles]
+group = "gitea_read"
+
+[ListPackageVersions]
+group = "gitea_read"
+
+[ListPackages]
+group = "gitea_read"
+
+[ListWorkflowJobs]
+group = "gitea_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full job objects." }
+
+[ListWorkflowRunAttemptJobs]
+group = "gitea_read"
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "false returns full job objects." }
+
+[ListWorkflowRunJobs]
+group = "gitea_read"
+doc = "Lists all jobs for a workflow run.\n\nAnswers in the compact form."
+
+[MoveIssuePin]
+group = "gitea_write"
+
+[NotifyGetList]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full notification threads." }
+
+[NotifyGetRepoList]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full notification threads." }
+
+[NotifyGetThread]
+group = "gitea_read"
+
+[NotifyNewAvailable]
+group = "gitea_read"
+
+[NotifyReadList]
+group = "gitea_write"
+
+[NotifyReadRepoList]
+group = "gitea_write"
+
+[NotifyReadThread]
+group = "gitea_write"
+
+[OrgAddIssueToProjectColumn]
+group = "gitea_write"
+
+[OrgAddTeamMember]
+group = "gitea_admin_write"
+
+[OrgAddTeamRepository]
+group = "gitea_admin_write"
+
+[OrgConcealMember]
+group = "gitea_delete"
+
+[OrgCreate]
+group = "gitea_write"
+
+[OrgCreateLabel]
+group = "gitea_write"
+
+[OrgCreateProject]
+group = "gitea_write"
+
+[OrgCreateProjectColumn]
+group = "gitea_write"
+
+[OrgCreateRunnerRegistrationToken]
+group = "gitea_admin_write"
+
+[OrgCreateTeam]
+group = "gitea_admin_write"
+closed.units = "Gitea deprecates it; pass units_map."
+
+[OrgDelete]
+group = "gitea_delete"
+
+[OrgDeleteAvatar]
+group = "gitea_delete"
+
+[OrgDeleteHook]
+group = "gitea_admin_write"
+
+[OrgDeleteLabel]
+group = "gitea_delete"
+
+[OrgDeleteMember]
+group = "gitea_admin_write"
+
+[OrgDeleteProject]
+group = "gitea_delete"
+
+[OrgDeleteProjectColumn]
+group = "gitea_delete"
+
+[OrgDeleteRepos]
+group = "gitea_delete"
+doc = "Delete all repositories in an organization.\n\nGitea deletes them after it answers: they can be listed for a while."
+
+[OrgDeleteTeam]
+group = "gitea_admin_write"
+
+[OrgEdit]
+group = "gitea_write"
+
+[OrgEditHook]
+group = "gitea_admin_write"
+
+[OrgEditLabel]
+group = "gitea_write"
+
+[OrgEditProject]
+group = "gitea_write"
+
+[OrgEditProjectColumn]
+group = "gitea_write"
+
+[OrgEditTeam]
+group = "gitea_admin_write"
+closed.units = "Gitea deprecates it; pass units_map."
+
+[OrgGet]
+group = "gitea_read"
+
+[OrgGetAll]
+group = "gitea_read"
+
+[OrgGetHook]
+group = "gitea_read"
+
+[OrgGetLabel]
+group = "gitea_read"
+
+[OrgGetProject]
+group = "gitea_read"
+
+[OrgGetProjectColumn]
+group = "gitea_read"
+
+[OrgGetTeam]
+group = "gitea_read"
+
+[OrgGetUserPermissions]
+group = "gitea_read"
+
+[OrgIsMember]
+group = "gitea_read"
+doc = "Check if a user is a member of an organization.\n\nSuccess means yes, a 404 error means no. Unless the user of the token is a member or an admin, it tells only of public members."
+redirects = true
+
+[OrgIsPublicMember]
+group = "gitea_read"
+doc = "Check if a user is a public member of an organization.\n\nSuccess means yes, a 404 error means no."
+
+[OrgListActionsSecrets]
+group = "gitea_read"
+
+[OrgListActivityFeeds]
+group = "gitea_read"
+
+[OrgListCurrentUserOrgs]
+group = "gitea_read"
+
+[OrgListHooks]
+group = "gitea_read"
+
+[OrgListLabels]
+group = "gitea_read"
+
+[OrgListMembers]
+group = "gitea_read"
+
+[OrgListProjectColumnIssues]
+group = "gitea_read"
+
+[OrgListProjectColumns]
+group = "gitea_read"
+
+[OrgListProjects]
+group = "gitea_read"
+
+[OrgListPublicMembers]
+group = "gitea_read"
+
+[OrgListRepos]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[OrgListTeamActivityFeeds]
+group = "gitea_read"
+
+[OrgListTeamMember]
+group = "gitea_read"
+
+[OrgListTeamMembers]
+group = "gitea_read"
+end = "counter"
+
+[OrgListTeamRepo]
+group = "gitea_read"
+
+[OrgListTeamRepos]
+group = "gitea_read"
+
+[OrgListTeams]
+group = "gitea_read"
+
+[OrgListUserOrgs]
+group = "gitea_read"
+
+[OrgMoveProjectColumns]
+group = "gitea_write"
+
+[OrgMoveProjectIssue]
+group = "gitea_write"
+
+[OrgPublicizeMember]
+group = "gitea_write"
+
+[OrgRemoveIssueFromProjectColumn]
+group = "gitea_delete"
+
+[OrgRemoveTeamMember]
+group = "gitea_admin_write"
+
+[OrgRemoveTeamRepository]
+group = "gitea_admin_write"
+
+[OrgSetDefaultProjectColumn]
+group = "gitea_write"
+
+[OrganizationBlockUser]
+group = "gitea_write"
+doc = "Block a user.\n\nIt also ends follows, stars, watches and collaborations between the two; unblocking does not restore them."
+
+[OrganizationCheckUserBlock]
+group = "gitea_read"
+doc = "Check if a user is blocked by the organization.\n\nSuccess means blocked, a 404 error means not blocked."
+
+[OrganizationListBlocks]
+group = "gitea_read"
+
+[OrganizationUnblockUser]
+group = "gitea_delete"
+
+[PinIssue]
+group = "gitea_write"
+
+[RejectRepoTransfer]
+group = "gitea_admin_write"
+doc = "Reject a repo transfer.\n\nowner and repo name it under the old owner, who keeps it."
+
+[RenameOrg]
+group = "gitea_execute"
+
+[RenderMarkdown]
+group = "gitea_read"
+closed.Wiki = "Gitea deprecates it; pass mode = wiki."
+
+[RenderMarkdownRaw]
+group = "gitea_read"
+
+[RenderMarkup]
+group = "gitea_read"
+closed.Wiki = "Gitea deprecates it; pass mode = wiki."
+
+[RepoAddCollaborator]
+group = "gitea_admin_write"
+
+[RepoAddIssueToProjectColumn]
+group = "gitea_write"
+
+[RepoAddPushMirror]
+group = "gitea_admin_write"
+
+[RepoAddTeam]
+group = "gitea_admin_write"
+
+[RepoAddTopic]
+group = "gitea_write"
+
+[RepoApplyDiffPatch]
+group = "gitea_execute"
+closed.force_push = "Gitea takes it here and does not act on it; RepoForcePushFiles in gitea_execute overwrites a branch."
+
+[RepoCancelScheduledAutoMerge]
+group = "gitea_execute"
+doc = "Cancel the scheduled auto merge for the given pull request.\n\nThe one that RepoMergePullRequest scheduled with merge_when_checks_succeed."
+
+[RepoChangeAndDeleteFiles]
+group = "gitea_delete"
+endpoint = "repoChangeFiles"
+doc = "Create, update, rename and delete several files in one commit.\n\nThe answer shows the first 30 files at most; the commit has all of them."
+closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
+
 [RepoChangeFiles]
 group = "gitea_write"
-doc = "Create, update, rename or delete several files in one commit."
-closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+doc = "Create, update or rename several files in one commit.\n\nThe operation delete is refused: RepoChangeAndDeleteFiles in gitea_delete takes it. The answer shows the first 30 files at most; the commit has all of them."
+closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
+
+[RepoCheckAssignee]
+group = "gitea_read"
+doc = "Check if a user can be assigned to issues in a repository.\n\nSuccess means yes, a 404 error means no."
+
+[RepoCheckCollaborator]
+group = "gitea_read"
+doc = "Check if a user is a collaborator of a repository.\n\nSuccess means yes, a 404 error means no."
+
+[RepoCheckTeam]
+group = "gitea_read"
+
+[RepoCompareDiff]
+group = "gitea_read"
+
+[RepoCreateBranch]
+group = "gitea_write"
+closed.old_branch_name = "Gitea deprecates it; pass old_ref_name, which takes a branch too."
+
+[RepoCreateBranchProtection]
+group = "gitea_admin_write"
+closed.branch_name = "Gitea deprecates it; pass rule_name."
 
 [RepoCreateFile]
 group = "gitea_write"
-closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
+
+[RepoCreateProject]
+group = "gitea_write"
+
+[RepoCreateProjectColumn]
+group = "gitea_write"
 
 [RepoCreatePullRequest]
 group = "gitea_write"
 
+[RepoCreatePullReview]
+group = "gitea_write"
+
+[RepoCreatePullReviewCommentReply]
+group = "gitea_write"
+
+[RepoCreatePullReviewRequests]
+group = "gitea_write"
+
+[RepoCreateRelease]
+group = "gitea_write"
+
+[RepoCreateRunnerRegistrationToken]
+group = "gitea_admin_write"
+
+[RepoCreateStatus]
+group = "gitea_write"
+
+[RepoCreateTag]
+group = "gitea_write"
+
+[RepoCreateTagProtection]
+group = "gitea_admin_write"
+
+[RepoCreateWikiPage]
+group = "gitea_write"
+
+[RepoDelete]
+group = "gitea_delete"
+
+[RepoDeleteAvatar]
+group = "gitea_delete"
+
+[RepoDeleteBranch]
+group = "gitea_delete"
+
+[RepoDeleteBranchProtection]
+group = "gitea_admin_write"
+
+[RepoDeleteCollaborator]
+group = "gitea_admin_write"
+
 [RepoDeleteFile]
 group = "gitea_delete"
-closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
+
+[RepoDeleteGitHook]
+group = "gitea_admin_write"
+
+[RepoDeleteHook]
+group = "gitea_admin_write"
+
+[RepoDeleteKey]
+group = "gitea_admin_write"
+
+[RepoDeleteProject]
+group = "gitea_delete"
+
+[RepoDeleteProjectColumn]
+group = "gitea_delete"
+
+[RepoDeletePullReview]
+group = "gitea_delete"
+
+[RepoDeletePullReviewRequests]
+group = "gitea_delete"
+
+[RepoDeletePushMirror]
+group = "gitea_admin_write"
+
+[RepoDeleteRelease]
+group = "gitea_delete"
+doc = "Delete a release.\n\nThe git tag stays; RepoDeleteTag deletes it."
+
+[RepoDeleteReleaseAttachment]
+group = "gitea_delete"
+
+[RepoDeleteReleaseByTag]
+group = "gitea_delete"
+doc = "Delete a release by tag name.\n\nThe git tag stays; RepoDeleteTag deletes it."
+
+[RepoDeleteTag]
+group = "gitea_delete"
+
+[RepoDeleteTagProtection]
+group = "gitea_admin_write"
+
+[RepoDeleteTeam]
+group = "gitea_admin_write"
+
+[RepoDeleteTopic]
+group = "gitea_delete"
+
+[RepoDeleteWikiPage]
+group = "gitea_delete"
+
+[RepoDismissPullReview]
+group = "gitea_write"
+
+[RepoDownloadCommitDiffOrPatch]
+group = "gitea_read"
+
+[RepoDownloadPullDiffOrPatch]
+group = "gitea_read"
 
 [RepoEdit]
 group = "gitea_write"
 
+[RepoEditBranchProtection]
+group = "gitea_admin_write"
+
+[RepoEditGitHook]
+group = "gitea_admin_write"
+
+[RepoEditHook]
+group = "gitea_admin_write"
+
+[RepoEditProject]
+group = "gitea_write"
+
+[RepoEditProjectColumn]
+group = "gitea_write"
+
+[RepoEditPullRequest]
+group = "gitea_write"
+
+[RepoEditRelease]
+group = "gitea_write"
+
+[RepoEditReleaseAttachment]
+group = "gitea_write"
+
+[RepoEditTagProtection]
+group = "gitea_admin_write"
+
+[RepoEditWikiPage]
+group = "gitea_write"
+
+[RepoForceMergePullRequest]
+group = "gitea_admin_write"
+endpoint = "repoMergePullRequest"
+doc = """Merge a pull request past the protection of its base branch: failed checks, missing approvals, protected files.
+
+Gitea lets an admin of the repository do it, unless the rule holds for admins too, and those on the
+bypass list of the rule. Conflicts, a draft, open dependencies and unsigned commits, if the rule
+requires signed ones, still stop the merge."""
+fixed.force_merge = "true"
+closed.merge_when_checks_succeed = "Gitea schedules such a merge without force_merge; RepoMergePullRequest in gitea_execute does that."
+
+[RepoForcePushFiles]
+group = "gitea_execute"
+endpoint = "repoChangeFiles"
+doc = """Commit files on top of one branch and force-push the result over another one.
+
+new_branch then has the commits of branch and the new one; the commits that only new_branch had are
+lost. Every operation on a file is taken, delete too. The answer shows the first 30 files at most;
+the commit has all of them."""
+fixed.force_push = "true"
+
+[RepoForcePushFiles.amend.branch]
+required = true
+empty = "name the branch to start from"
+doc = "The branch to start from; it does not change."
+reason = "Omitted, Gitea starts from the default branch, which can be new_branch itself (services/repository/files/update.go)."
+
+[RepoForcePushFiles.amend.new_branch]
+required = true
+empty = "name the branch to overwrite"
+doc = "The branch to overwrite, not the same as branch. Gitea makes it if it does not exist."
+reason = "Omitted, Gitea adds the commit to branch and overwrites nothing (services/repository/files/update.go)."
+
+[RepoGet]
+group = "gitea_read"
+
+[RepoGetAllCommits]
+group = "gitea_read"
+doc = "Get a list of all commits from a repository.\n\nWith path, Gitea ignores limit: a page has 50 commits."
+page_size = 20
+extra.brief = { type = "bool", default = true, doc = "true returns sha, first line of the message, author and date, with stats, files and verification if they are asked for. false returns full commits." }
+
+[RepoGetAssignees]
+group = "gitea_read"
+
+[RepoGetBranch]
+group = "gitea_read"
+
+[RepoGetBranchProtection]
+group = "gitea_read"
+
+[RepoGetByID]
+group = "gitea_read"
+
+[RepoGetCombinedStatusByRef]
+group = "gitea_read"
+doc = "Get a commit's combined status, by branch/tag/commit reference.\n\n`statuses` has the latest status of every context, `state` sums up all of them."
+whole = true
+closed.page = "Gitea computes `state` and `total_count` from the statuses of the page alone, so the server reads all pages."
+closed.limit = "The server reads all pages, see `page`."
+
+[RepoGetCommitPullRequest]
+group = "gitea_read"
+doc = "Get the merged pull request of the commit.\n\nA 404 error if the commit did not come through a merged pull request."
+
 [RepoGetContents]
 group = "gitea_read"
 doc = "Get the metadata and the base64 content of a file, or the target of a symlink or a submodule."
+
+[RepoGetContentsExt]
+group = "gitea_read"
 
 [RepoGetContentsList]
 group = "gitea_read"
@@ -85,19 +1167,597 @@ group = "gitea_read"
 endpoint = "repoGetContents"
 doc = "List a directory of a repository other than the root."
 
+[RepoGetEditorConfig]
+group = "gitea_read"
+
+[RepoGetFileContentsPost]
+group = "gitea_read"
+doc = """Get the metadata and contents of requested files.
+
+Answers {items, next}. The items are in the order of files, with null for a file that could not
+be read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.
+A file too large for the answer has size > 0 and null for encoding and content; get it by its
+download_url."""
+
+[RepoGetGitHook]
+group = "gitea_read"
+
+[RepoGetHook]
+group = "gitea_read"
+
+[RepoGetIssueConfig]
+group = "gitea_read"
+doc = "Returns the issue config for a repo.\n\nFrom .gitea/ISSUE_TEMPLATE/config.yaml of the default branch. A broken file reads as the defaults; RepoValidateIssueConfig says what is wrong."
+
+[RepoGetIssueTemplates]
+group = "gitea_read"
+doc = "Get available issue templates for a repository.\n\nA template that Gitea cannot parse is left out."
+
+[RepoGetKey]
+group = "gitea_read"
+
+[RepoGetLanguages]
+group = "gitea_read"
+
+[RepoGetLatestRelease]
+group = "gitea_read"
+
+[RepoGetLicenses]
+group = "gitea_read"
+
+[RepoGetNote]
+group = "gitea_read"
+
+[RepoGetProject]
+group = "gitea_read"
+
+[RepoGetProjectColumn]
+group = "gitea_read"
+
+[RepoGetPullRequest]
+group = "gitea_read"
+
+[RepoGetPullRequestByBaseHead]
+group = "gitea_read"
+
+[RepoGetPullRequestCommits]
+group = "gitea_read"
+
+[RepoGetPullRequestFiles]
+group = "gitea_read"
+
+[RepoGetPullReview]
+group = "gitea_read"
+
+[RepoGetPullReviewComments]
+group = "gitea_read"
+
+[RepoGetPushMirrorByRemoteName]
+group = "gitea_read"
+
 [RepoGetRawFile]
 group = "gitea_read"
 doc = "Get a text file from a repository."
 response = "text"
 
+[RepoGetRelease]
+group = "gitea_read"
+
+[RepoGetReleaseAttachment]
+group = "gitea_read"
+doc = "Get a release attachment.\n\nIts metadata; browser_download_url has the content."
+
+[RepoGetReleaseByTag]
+group = "gitea_read"
+
+[RepoGetRepoPermissions]
+group = "gitea_read"
+
+[RepoGetReviewers]
+group = "gitea_read"
+
+[RepoGetSingleCommit]
+group = "gitea_read"
+
+[RepoGetTag]
+group = "gitea_read"
+
+[RepoGetTagProtection]
+group = "gitea_read"
+
+[RepoGetWikiPage]
+group = "gitea_read"
+
+[RepoGetWikiPageRevisions]
+group = "gitea_read"
+doc = "Get revisions of a wiki page.\n\nA page of the answer has 50 revisions by default; `count` is the number of all."
+
+[RepoGetWikiPages]
+group = "gitea_read"
+doc = "Get all wiki pages.\n\nWith page, Gitea does not cap limit here, and limit = 1 stands for its default page size, by default 30."
+end = "link"
+
+[RepoListActionsSecrets]
+group = "gitea_read"
+
+[RepoListActivityFeeds]
+group = "gitea_read"
+
+[RepoListBranchProtection]
+group = "gitea_read"
+
+[RepoListBranches]
+group = "gitea_read"
+
+[RepoListCollaborators]
+group = "gitea_read"
+
+[RepoListGitHooks]
+group = "gitea_read"
+
+[RepoListHooks]
+group = "gitea_read"
+
+[RepoListKeys]
+group = "gitea_read"
+
+[RepoListPinnedIssues]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
+
+[RepoListPinnedPullRequests]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
+
+[RepoListProjectColumnIssues]
+group = "gitea_read"
+
+[RepoListProjectColumns]
+group = "gitea_read"
+
+[RepoListProjects]
+group = "gitea_read"
+
 [RepoListPullRequests]
 group = "gitea_read"
 extra.brief = { type = "bool", default = true, doc = "false returns full pull requests; a brief one has the text of the <brief> tag of its body." }
+
+[RepoListPullReviews]
+group = "gitea_read"
+
+[RepoListPushMirrors]
+group = "gitea_read"
+
+[RepoListReleaseAttachments]
+group = "gitea_read"
+
+[RepoListReleases]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full releases." }
+
+[RepoListStargazers]
+group = "gitea_read"
+end = "counter"
+
+[RepoListStatuses]
+group = "gitea_read"
+
+[RepoListStatusesByRef]
+group = "gitea_read"
+doc = "Get a commit's statuses, by branch/tag/commit reference.\n\nEvery status posted for the ref; RepoGetCombinedStatusByRef gives the one verdict."
+
+[RepoListSubscribers]
+group = "gitea_read"
+end = "counter"
+
+[RepoListTagProtection]
+group = "gitea_read"
+
+[RepoListTags]
+group = "gitea_read"
+
+[RepoListTeams]
+group = "gitea_read"
+
+[RepoListTopics]
+group = "gitea_read"
+
+[RepoMergePullRequest]
+group = "gitea_execute"
+doc = "Merge a pull request.\n\nThe protection of the base branch holds; only RepoForceMergePullRequest in gitea_admin_write passes it."
+closed.force_merge = "RepoForceMergePullRequest in gitea_admin_write merges past the protection of the branch."
+
+[RepoMergeUpstream]
+group = "gitea_execute"
+
+[RepoMigrate]
+group = "gitea_execute"
+closed.uid = "Gitea deprecates it; pass repo_owner."
+
+[RepoMirrorSync]
+group = "gitea_execute"
+doc = "Sync a mirrored repository.\n\nIt fetches a pull mirror from its source; RepoPushMirrorSync is the other direction."
+
+[RepoMoveProjectColumns]
+group = "gitea_write"
+
+[RepoMoveProjectIssue]
+group = "gitea_write"
+
+[RepoNewPinAllowed]
+group = "gitea_read"
+
+[RepoPullRequestIsMerged]
+group = "gitea_read"
+doc = "Check if a pull request has been merged.\n\nSuccess means merged, a 404 error means not merged or no such pull request."
+
+[RepoPushMirrorSync]
+group = "gitea_execute"
+
+[RepoRemoveIssueFromProjectColumn]
+group = "gitea_delete"
+
+[RepoRenameBranch]
+group = "gitea_write"
+
+[RepoResolvePullReviewComment]
+group = "gitea_write"
 
 [RepoSearch]
 group = "gitea_read"
 extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
 
+[RepoSetDefaultProjectColumn]
+group = "gitea_write"
+
+[RepoSigningKey]
+group = "gitea_read"
+
+[RepoSigningKeySSH]
+group = "gitea_read"
+
+[RepoSubmitPullReview]
+group = "gitea_write"
+
+[RepoTestHook]
+group = "gitea_execute"
+
+[RepoTrackedTimes]
+group = "gitea_read"
+
+[RepoTransfer]
+group = "gitea_admin_write"
+
+[RepoUnDismissPullReview]
+group = "gitea_write"
+
+[RepoUnresolvePullReviewComment]
+group = "gitea_write"
+
+[RepoUpdateBranch]
+group = "gitea_execute"
+
+[RepoUpdateBranchProtectionPriories]
+group = "gitea_admin_write"
+
 [RepoUpdateFile]
 group = "gitea_write"
-closed.force_push = "Overwrites an existing branch; only ApplyDiffPatch in gitea_execute may do that."
+closed.force_push = "RepoForcePushFiles in gitea_execute overwrites an existing branch."
+
+[RepoUpdatePullRequest]
+group = "gitea_execute"
+
+[RepoUpdateTopics]
+group = "gitea_write"
+
+[RepoValidateIssueConfig]
+group = "gitea_read"
+
+[RerunFailedWorkflowRun]
+group = "gitea_execute"
+
+[RerunWorkflowJob]
+group = "gitea_execute"
+doc = "Reruns a specific workflow job in a run.\n\nAnswers in the compact form."
+
+[RerunWorkflowRun]
+group = "gitea_execute"
+doc = "Reruns an entire workflow run.\n\nAnswers in the compact form."
+
+[TeamSearch]
+group = "gitea_read"
+
+[TopicSearch]
+group = "gitea_read"
+
+[UnlinkPackage]
+group = "gitea_write"
+
+[UnpinIssue]
+group = "gitea_delete"
+
+[UpdateAdminRunner]
+group = "gitea_admin_write"
+
+[UpdateOrgRunner]
+group = "gitea_write"
+
+[UpdateOrgSecret]
+group = "gitea_write"
+
+[UpdateOrgVariable]
+group = "gitea_write"
+
+[UpdateRepoRunner]
+group = "gitea_write"
+
+[UpdateRepoSecret]
+group = "gitea_write"
+
+[UpdateRepoVariable]
+group = "gitea_write"
+
+[UpdateUserRunner]
+group = "gitea_write"
+
+[UpdateUserSecret]
+group = "gitea_write"
+
+[UpdateUserSettings]
+group = "gitea_write"
+
+[UpdateUserVariable]
+group = "gitea_write"
+
+[UserAddEmail]
+group = "gitea_write"
+
+[UserBlockUser]
+group = "gitea_write"
+
+[UserCheckFollowing]
+group = "gitea_read"
+doc = "Check if one user is following another user.\n\nSuccess means yes, a 404 error means no."
+
+[UserCheckUserBlock]
+group = "gitea_read"
+doc = "Check if a user is blocked by the authenticated user.\n\nSuccess means blocked, a 404 error means not blocked."
+
+[UserCreateOAuth2Application]
+group = "gitea_admin_write"
+
+[UserCreateRunnerRegistrationToken]
+group = "gitea_admin_write"
+
+[UserCurrentAddIssueToProjectColumn]
+group = "gitea_write"
+
+[UserCurrentCheckFollowing]
+group = "gitea_read"
+doc = "Check whether a user is followed by the authenticated user.\n\nSuccess means yes, a 404 error means no."
+
+[UserCurrentCheckStarring]
+group = "gitea_read"
+doc = "Whether the authenticated is starring the repo.\n\nSuccess means yes, a 404 error means no."
+
+[UserCurrentCheckSubscription]
+group = "gitea_read"
+doc = "Check if the current user is watching a repo.\n\nA 404 error means not watched."
+
+[UserCurrentCreateProject]
+group = "gitea_write"
+
+[UserCurrentCreateProjectColumn]
+group = "gitea_write"
+
+[UserCurrentDeleteFollow]
+group = "gitea_delete"
+
+[UserCurrentDeleteGPGKey]
+group = "gitea_admin_write"
+
+[UserCurrentDeleteKey]
+group = "gitea_admin_write"
+
+[UserCurrentDeleteProject]
+group = "gitea_delete"
+
+[UserCurrentDeleteProjectColumn]
+group = "gitea_delete"
+
+[UserCurrentDeleteStar]
+group = "gitea_delete"
+
+[UserCurrentDeleteSubscription]
+group = "gitea_delete"
+
+[UserCurrentEditProject]
+group = "gitea_write"
+
+[UserCurrentEditProjectColumn]
+group = "gitea_write"
+
+[UserCurrentGetGPGKey]
+group = "gitea_read"
+
+[UserCurrentGetKey]
+group = "gitea_read"
+
+[UserCurrentGetProject]
+group = "gitea_read"
+
+[UserCurrentGetProjectColumn]
+group = "gitea_read"
+
+[UserCurrentListFollowers]
+group = "gitea_read"
+
+[UserCurrentListFollowing]
+group = "gitea_read"
+
+[UserCurrentListGPGKeys]
+group = "gitea_read"
+
+[UserCurrentListKeys]
+group = "gitea_read"
+
+[UserCurrentListProjectColumnIssues]
+group = "gitea_read"
+
+[UserCurrentListProjectColumns]
+group = "gitea_read"
+
+[UserCurrentListProjects]
+group = "gitea_read"
+
+[UserCurrentListRepos]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[UserCurrentListStarred]
+group = "gitea_read"
+doc = """The repos that the authenticated user has starred.
+
+The end is not certain. Gitea tells it by a counter of stars that it keeps apart from the list, and
+leaves out repositories that the user can no longer read: if it left some out and the counter is too
+low, the rest of the list is missing."""
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+end = "counter"
+
+[UserCurrentListSubscriptions]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[UserCurrentMoveProjectColumns]
+group = "gitea_write"
+
+[UserCurrentMoveProjectIssue]
+group = "gitea_write"
+
+[UserCurrentPostGPGKey]
+group = "gitea_admin_write"
+
+[UserCurrentPostKey]
+group = "gitea_admin_write"
+
+[UserCurrentPutFollow]
+group = "gitea_write"
+
+[UserCurrentPutStar]
+group = "gitea_write"
+
+[UserCurrentPutSubscription]
+group = "gitea_write"
+
+[UserCurrentRemoveIssueFromProjectColumn]
+group = "gitea_delete"
+
+[UserCurrentSetDefaultProjectColumn]
+group = "gitea_write"
+
+[UserCurrentTrackedTimes]
+group = "gitea_read"
+
+[UserDeleteAvatar]
+group = "gitea_delete"
+
+[UserDeleteEmail]
+group = "gitea_delete"
+
+[UserDeleteHook]
+group = "gitea_admin_write"
+
+[UserDeleteOAuth2Application]
+group = "gitea_admin_write"
+
+[UserEditHook]
+group = "gitea_admin_write"
+
+[UserGet]
+group = "gitea_read"
+
+[UserGetCurrent]
+group = "gitea_read"
+
+[UserGetHeatmapData]
+group = "gitea_read"
+doc = "Get a user's heatmap.\n\nIt covers the last 373 days."
+
+[UserGetHook]
+group = "gitea_read"
+
+[UserGetOAuth2Application]
+group = "gitea_read"
+
+[UserGetStopWatches]
+group = "gitea_read"
+
+[UserListActivityFeeds]
+group = "gitea_read"
+
+[UserListBlocks]
+group = "gitea_read"
+
+[UserListEmails]
+group = "gitea_read"
+
+[UserListFollowers]
+group = "gitea_read"
+
+[UserListFollowing]
+group = "gitea_read"
+
+[UserListGPGKeys]
+group = "gitea_read"
+
+[UserListHooks]
+group = "gitea_read"
+
+[UserListKeys]
+group = "gitea_read"
+
+[UserListOAuth2Applications]
+group = "gitea_read"
+endpoint = "userGetOauth2Application"
+renamed = "Its name would differ from that of UserGetOAuth2Application by case only."
+
+[UserListProjects]
+group = "gitea_read"
+
+[UserListRepos]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[UserListStarred]
+group = "gitea_read"
+doc = """The repos that the given user has starred.
+
+The end is not certain. Gitea tells it by a counter of stars that it keeps apart from the list, and
+leaves out repositories that the user can no longer read: if it left some out and the counter is too
+low, the rest of the list is missing."""
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+end = "counter"
+
+[UserListSubscriptions]
+group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full repository objects." }
+
+[UserListTeams]
+group = "gitea_read"
+
+[UserSearch]
+group = "gitea_read"
+
+[UserTrackedTimes]
+group = "gitea_read"
+doc = "List a user's tracked times in a repo.\n\nGitea deprecates it: use RepoTrackedTimes with user."
+
+[UserUnblockUser]
+group = "gitea_delete"
+
+[UserUpdateOAuth2Application]
+group = "gitea_admin_write"
+doc = "Update an OAuth2 application.\\n\\nEvery update makes a new client_secret, which only this answer shows; the old one stops working."
+
+[UserVerifyGPGKey]
+group = "gitea_admin_write"

@@ -245,7 +245,7 @@
     <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:1rem">
       <label for="brief-max" style="display:inline;margin:0;font-size:0.9rem;white-space:nowrap;color:var(--text);font-weight:400">Brief max length:</label>
       <input type="text" id="brief-max" value="100" style="width:5rem;padding:0.35rem 0.5rem;font-size:0.82rem;margin:0">
-      <span style="color:var(--muted);font-size:0.82rem">(0 = off, &gt;0 = require &lt;brief&gt; tag in issues)</span>
+      <span style="color:var(--muted);font-size:0.82rem">(0 = off, &gt;0 = require &lt;brief&gt; tag in issues and pull requests)</span>
     </div>
 
     <label style="display:flex;align-items:center;gap:0.5rem;cursor:pointer;margin-bottom:1rem;color:var(--text);font-size:0.9rem;font-weight:400">
@@ -268,7 +268,7 @@
       <li>Log in to your Gitea instance.</li>
       <li>Go to <strong>Settings</strong> &rarr; <strong>Applications</strong>.</li>
       <li>Under <em>Manage Access Tokens</em>, enter a token name (e.g. <code>mcp-server</code>).</li>
-      <li>Select the permissions your agent needs (read/write on repos, issues, etc.).</li>
+      <li>Select the permissions your agent needs (read/write on repos, issues, etc.): the server shows and changes whatever the token allows.</li>
       <li>Click <strong>Generate Token</strong> and copy the value immediately &mdash; it is shown only once.</li>
       <li>Paste the token into the field above, click <strong>Generate Config</strong>, and add the result to your MCP client configuration file.</li>
     </ol>
@@ -286,7 +286,7 @@
   </div>
 
   <footer>
-    <a href="https://github.com/nikitatsym/gitea-mcp">gitea-mcp</a> &mdash; risk-graded meta-tools for autonomous agents.
+    <a href="https://github.com/nikitatsym/gitea-mcp">gitea-mcp</a> &mdash; meta-tools by kind of action for autonomous agents.
   </footer>
 
 </div>

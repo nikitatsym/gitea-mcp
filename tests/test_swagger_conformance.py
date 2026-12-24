@@ -74,6 +74,11 @@ UNANALYZABLE_OK: dict[str, tuple[str, ...]] = {
     # are still checked; the four field names are hand-checked against
     # CreateHookOption.
     "create_org_webhook": ("payload is a Call, not a readable dict",),
+    # The checks before the request only read, and test_refusals.py runs them.
+    "create_issue": (
+        "calls label_ids(), which makes HTTP calls this extractor cannot read",
+        "calls milestone_exists(), which makes HTTP calls this extractor cannot read",
+    ),
     "create_repo_webhook": ("payload is a Call, not a readable dict",),
     "create_user_webhook": ("payload is a Call, not a readable dict",),
     # The token ops resolve their (user, password) pair through
@@ -92,33 +97,16 @@ UNANALYZABLE_OK: dict[str, tuple[str, ...]] = {
 }
 
 
-# Endpoints whose handler reads a body the spec never declares: Gitea's
-# `swagger:operation` comment for them carries no `parameters:` block, so the
-# generated spec says the endpoint accepts nothing while the handler binds a
-# struct. Each entry pins the exact field set, hand-checked against that struct,
-# so a typo still fails and a field the op grows later surfaces.
-UNDECLARED_BODY_OK: dict[tuple[str, str], tuple[frozenset[str], str]] = {
-    ("POST", "/user/gpg_key_verify"): (
-        frozenset({"armored_signature", "key_id"}),
-        (
-            "handler binds api.VerifyGPGKeyOption (routers/api/v1/user/gpg_key.go), "
-            "whose swagger comment declares no parameters"
-        ),
-    ),
-}
-
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 # Client verb -> HTTP method. `paginate` is a GET that also injects limit/page.
 _CLIENT_VERBS = {
     "get": "GET",
     "get_text": "GET",
-    "get_bytes": "GET",
     "get_bytes_capped": "GET",
     "download": "GET",
     "paginate": "GET",
     "post": "POST",
-    "post_text": "POST",
     "upload": "POST",
     "put": "PUT",
     "patch": "PATCH",
@@ -127,16 +115,15 @@ _CLIENT_VERBS = {
 _RAW_VERBS = {"_json", "request"}
 # Kwargs that carry transport detail, not wire field names: `headers` and
 # `content_type` set the request's shape, `files`/`field`/`filename`/`data`
-# name a multipart part rather than a body field the spec would list, and
-# `max_bytes` caps how much of the response is read.
+# name a multipart part rather than a body field the spec would list, `max_bytes`
+# caps how much of the response is read, and `auth` is the credential.
 _NO_PAYLOAD_KWARGS = {
     "headers", "content", "content_type", "files", "field", "filename", "data", "max_bytes",
+    "follow_redirects", "auth",
 }
 # Verbs whose positional args after the path are transport, not wire fields:
-# `upload(path, field, filename, data)` names a multipart part and
-# `post_text(path, content, content_type)` carries a raw body the spec
-# describes as a single unnamed parameter.
-_TRANSPORT_POSITIONALS = frozenset({"upload", "post_text"})
+# `upload(path, field, filename, data)` names a multipart part.
+_TRANSPORT_POSITIONALS = frozenset({"upload"})
 
 # Call plumbing the extractor already models; everything else that reaches
 # these markers inside a helper is a wire call hiding from the check.
@@ -238,7 +225,7 @@ class _OpExtractor:
         self.module = sys.modules[fn.__module__]
         self.params = list(inspect.signature(fn).parameters)
         tree = ast.parse(textwrap.dedent(inspect.getsource(fn)))
-        self.stmts: list[ast.stmt] = tree.body[0].body  # type: ignore[attr-defined]
+        self.stmts: list[ast.stmt] = tree.body[0].body
         self.reasons: list[str] = []
         self.clients = self._client_bindings()
 
@@ -861,12 +848,6 @@ def test_allowlists_have_no_stale_entries() -> None:
         "These ops read cleanly now - drop them from UNANALYZABLE_OK so the "
         f"allowlist can only shrink: {stale}"
     )
-    reached = {(call.method, call.path) for calls in ops.calls.values() for call in calls}
-    unused = sorted(f"{method} {path}" for method, path in UNDECLARED_BODY_OK if (method, path) not in reached)
-    assert not unused, (
-        "UNDECLARED_BODY_OK entries name an endpoint no op calls any more, so "
-        f"the waiver covers nothing: {unused}"
-    )
 
 
 def test_every_operation_has_a_readable_call() -> None:
@@ -1061,27 +1042,12 @@ def test_wire_calls_match_swagger(swagger: _Swagger) -> None:
                     f"{where}: query params {bad_query} are not in the spec; "
                     f"it accepts {sorted(endpoint.query)}"
                 )
-            waived = UNDECLARED_BODY_OK.get((call.method, matches[0]))
-            if waived is not None and endpoint.body:
+            bad_body = sorted(call.body - endpoint.body)
+            if bad_body:
                 findings.append(
-                    f"{where}: the spec now declares a body - drop it from "
-                    "UNDECLARED_BODY_OK and check the fields against it"
+                    f"{where}: body fields {bad_body} are not in the spec; "
+                    f"it accepts {sorted(endpoint.body)}"
                 )
-            elif waived is not None:
-                extra = sorted(call.body - waived[0])
-                missing = sorted(waived[0] - call.body)
-                if extra or missing:
-                    findings.append(
-                        f"{where}: waived as undeclared for {sorted(waived[0])}, but "
-                        f"the call sends {sorted(call.body)}"
-                    )
-            else:
-                bad_body = sorted(call.body - endpoint.body)
-                if bad_body:
-                    findings.append(
-                        f"{where}: body fields {bad_body} are not in the spec; "
-                        f"it accepts {sorted(endpoint.body)}"
-                    )
     assert not findings, (
         f"{len(findings)} call(s) disagree with the Gitea spec. Gitea drops "
         "unknown names silently, so each of these is a request that quietly "
@@ -1089,11 +1055,16 @@ def test_wire_calls_match_swagger(swagger: _Swagger) -> None:
     )
 
 
+def endpoints_by_hand() -> dict[str, set[tuple[str, str]]]:
+    """The spec (path, method) pairs that each operation of tools.py calls."""
+    swagger = _Swagger(SPEC)
+    found: dict[str, set[tuple[str, str]]] = {}
+    for op, call in _checked_calls():
+        pairs = {(path, call.method) for path in swagger.candidates(call.path, call.method)}
+        found.setdefault(_OPS[op].name, set()).update(pairs)
+    return found
+
+
 def endpoints_reached() -> set[tuple[str, str]]:
     """Spec (path, method) pairs some op actually calls."""
-    swagger = _Swagger(SPEC)
-    return {
-        (path, call.method)
-        for _, call in _checked_calls()
-        for path in swagger.candidates(call.path, call.method)
-    }
+    return set().union(*endpoints_by_hand().values())

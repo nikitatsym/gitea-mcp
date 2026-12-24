@@ -93,30 +93,30 @@ def _dir_entries(agent, **params) -> set[str]:
 
 
 def _tree_paths(agent, **params) -> set[str]:
-    branch = agent.call("get_branch",
+    branch = agent.op("gitea_read", "RepoGetBranch",
         owner=ADMIN_USER, repo=REPO_TAGGED, branch=DEFAULT_BRANCH,
     )
-    tree = agent.call("get_git_tree",
+    tree = agent.op("gitea_read", "GetTree",
         owner=ADMIN_USER, repo=REPO_TAGGED, sha=branch["commit"]["id"], **params,
     )
     return {entry["path"] for entry in tree["tree"]}
 
 
 def _commit_messages(agent, **params) -> list[str]:
-    commits = agent.call("list_commits",
+    commits = agent.op("gitea_read", "RepoGetAllCommits",
         owner=ADMIN_USER, repo=REPO_TAGGED, limit=50, **params,
-    )
+    )["items"]
     return [commit["message"] for commit in commits]
 
 
 def _commit_stats(agent, **params) -> list:
     """Per-commit `stats` objects off the full (brief=False) commit view.
 
-    The slim view drops stats entirely, so `stat` is only observable raw.
+    The short view has no stats unless they are asked for, so it does not show what `stat` does.
     """
-    commits = agent.call("list_commits",
+    commits = agent.op("gitea_read", "RepoGetAllCommits",
         owner=ADMIN_USER, repo=REPO_TAGGED, limit=10, brief=False, **params,
-    )
+    )["items"]
     return [commit.get("stats") for commit in commits]
 
 
@@ -137,7 +137,7 @@ def _delete_prefixed_repos(agent) -> None:
     without swallowing a 404 for a repo that was never there.
     """
     for full_name in _searched_repos(agent, PREFIX):
-        agent.call("delete_repo", owner=ADMIN_USER, repo=full_name.split("/", 1)[1])
+        agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=full_name.split("/", 1)[1])
 
 
 @pytest.fixture(scope="class")
@@ -151,13 +151,13 @@ def repos(agent):
     """
     _delete_prefixed_repos(agent)
     for name, private in ((REPO_TAGGED, True), (REPO_UNTAGGED, True), (REPO_PUBLIC, False)):
-        agent.call("create_repo",
+        agent.op("gitea_write", "CreateCurrentUserRepo",
             name=name, private=private, auto_init=True, default_branch=DEFAULT_BRANCH,
         )
     # Deleting the repo (or its topics) leaves the global topic row behind with
     # repo_count=0 — Gitea exposes no API or cron to remove it. Accepted here:
     # the instance is disposable and `npm run gitea:down` wipes the volume.
-    agent.call("set_repo_topics", owner=ADMIN_USER, repo=REPO_TAGGED, topics=[TOPIC])
+    agent.op("gitea_write", "RepoUpdateTopics", owner=ADMIN_USER, repo=REPO_TAGGED, topics=[TOPIC])
 
     _create_file(agent, PROBE_PATH, DEFAULT_TEXT, PROBE_COMMIT, DEFAULT_BRANCH)
     probe = agent.op("gitea_read", "RepoGetContents",

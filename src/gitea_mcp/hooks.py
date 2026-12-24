@@ -3,11 +3,28 @@
 Encodings are data, see codegen/amendments.toml.
 """
 
+import functools
 from collections.abc import Callable
 from typing import Any
 
+from mcp.server.mcpserver.exceptions import ToolError
+
 from .config import allow_public
-from .prepare import slim_issues, slim_repos, slim_workflow_runs
+from .lookups import filters_exist, fork_is_private, label_ids, settings_have_effect
+from .prepare import (
+    files_answer,
+    slim_comments,
+    slim_commits,
+    slim_issues,
+    slim_job,
+    slim_jobs,
+    slim_notifications,
+    slim_releases,
+    slim_repos,
+    slim_workflow_run,
+    slim_workflow_runs,
+    validate_brief,
+)
 
 Values = dict[str, Any]
 Before = Callable[[Values], None]
@@ -18,7 +35,7 @@ AFTER: dict[str, list[After]] = {}
 
 
 def before(*operations: str) -> Callable[[Before], Before]:
-    """Call the function with the inputs; it raises ValueError to refuse the call."""
+    """Call the function with the inputs; it may change them, or raise ToolError to refuse the call."""
 
     def register(fn: Before) -> Before:
         for name in operations:
@@ -39,25 +56,165 @@ def after(*operations: str) -> Callable[[After], After]:
     return register
 
 
+def _brief(slim: Callable[[Any], Any], *operations: str) -> None:
+    """The short view of the result, unless the caller passes brief=false."""
+    after(*operations)(lambda result, values: slim(result) if values["brief"] else result)
+
+
+def _compact(slim: Callable[[Any], Any], *operations: str) -> None:
+    after(*operations)(lambda result, values: slim(result))
+
+
+@before("CreateFork")
+def no_public_fork(values: Values) -> None:
+    if not allow_public():
+        fork_is_private(values["owner"], values["repo"])
+
+
+@before("RepoCreatePullRequest")
+def pull_request_has_a_brief(values: Values) -> None:
+    validate_brief(values.get("body"))
+
+
+@before("RepoEditPullRequest")
+def new_text_has_a_brief(values: Values) -> None:
+    if "body" in values:
+        validate_brief(values["body"])
+
+
 @before("RepoEdit")
-def keep_private(values: Values) -> None:
-    if values.get("private") is False and not allow_public():
-        raise ValueError("Public repos are not allowed: this server cannot make one public.")
+def nothing_is_skipped(values: Values) -> None:
+    mirror = {"mirror_interval", "mirror_username", "mirror_password", "mirror_token", "enable_prune"}
+    branch, of_mirror = values.get("default_branch"), values.keys() & mirror
+    if branch is not None or of_mirror:
+        settings_have_effect(values["owner"], values["repo"], branch, of_mirror)
 
 
-@after("RepoSearch")
-def brief_repos(result: Any, values: Values) -> Any:
-    return slim_repos(result) if values["brief"] else result
+@before("RepoChangeFiles")
+def no_file_is_deleted(values: Values) -> None:
+    if deleted := [file.path for file in values["files"] if file.operation == "delete"]:
+        raise ToolError(
+            f"RepoChangeFiles does not delete files, and nothing was changed: {', '.join(deleted)}. "
+            "RepoChangeAndDeleteFiles in gitea_delete takes the same params and deletes too"
+        )
 
 
-@after("IssueListIssues", "RepoListPullRequests")
-def brief_issues(result: Any, values: Values) -> Any:
-    return slim_issues(result) if values["brief"] else result
+@before("RepoForcePushFiles")
+def another_branch_is_overwritten(values: Values) -> None:
+    if values["new_branch"] == values["branch"]:
+        raise ToolError(
+            f"new_branch and branch are both {values['branch']!r}: Gitea would add the commit to it and "
+            "overwrite nothing. RepoChangeAndDeleteFiles in gitea_delete adds such a commit"
+        )
 
 
-@after("GetWorkflowRuns")
-def brief_runs(result: Any, values: Values) -> Any:
-    return slim_workflow_runs(result) if values["brief"] else result
+@before("IssueAddLabel", "IssueReplaceLabels", "RepoCreatePullRequest", "RepoEditPullRequest")
+def labels_exist(values: Values) -> None:
+    if labels := values.get("labels"):
+        values["labels"] = label_ids(values["owner"], values["repo"], labels)
+
+
+@before("IssueListIssues")
+def list_filters_exist(values: Values) -> None:
+    filters_exist(values["owner"], values["repo"], values.get("labels"), values.get("milestones"))
+
+
+# Registered before the short view, which leaves the milestone out.
+@after("IssueSearchIssues")
+def search_filters_have_worked(result: Any, values: Values) -> Any:
+    """Gitea drops a filter if it knows none of the names, and no API lists those of all repositories."""
+    names_of = {
+        "labels": lambda issue: [label["name"] for label in issue["labels"] or ()],
+        "milestones": lambda issue: [issue["milestone"]["title"]] if issue["milestone"] else [],
+    }
+    for name in names_of.keys() & values.keys():
+        found = {text.casefold() for issue in result for text in names_of[name](issue)}
+        if result and found.isdisjoint(values[name].casefold().split(",")):
+            shown = "IssueListLabels and OrgListLabels" if name == "labels" else "IssueGetMilestonesList"
+            raise ToolError(
+                f"{name}: Gitea knows none of {values[name]!r} and has answered as if there were no "
+                f"such filter. The names in a repository: {shown}"
+            )
+    return result
+
+
+_brief(
+    slim_repos,
+    "ListForks",
+    "OrgListRepos",
+    "RepoSearch",
+    "UserCurrentListRepos",
+    "UserCurrentListStarred",
+    "UserCurrentListSubscriptions",
+    "UserListRepos",
+    "UserListStarred",
+    "UserListSubscriptions",
+)
+_brief(
+    slim_issues,
+    "IssueListIssues",
+    "RepoListPinnedIssues",
+    "RepoListPinnedPullRequests",
+    "RepoListPullRequests",
+)
+_brief(slim_comments, "IssueGetComments", "IssueGetRepoComments")
+_brief(slim_releases, "RepoListReleases")
+_brief(slim_notifications, "NotifyGetList", "NotifyGetRepoList")
+_brief(slim_jobs, "ListWorkflowJobs", "ListWorkflowRunAttemptJobs")
+_brief(slim_workflow_runs, "ActionsListWorkflowRuns", "GetWorkflowRuns")
+
+_compact(slim_job, "GetWorkflowJob", "RerunWorkflowJob")
+_compact(slim_jobs, "ListWorkflowRunJobs")
+_compact(
+    slim_workflow_run,
+    "ApproveWorkflowRun",
+    "CancelWorkflowRun",
+    "ForceCancelWorkflowRun",
+    "GetWorkflowRun",
+    "GetWorkflowRunAttempt",
+    "RerunWorkflowRun",
+)
+
+
+# A list that covers several repositories: without the repository, a number or an id leads nowhere.
+_brief(functools.partial(slim_issues, repo=True), "IssueListBlocks", "IssueSearchIssues")
+_brief(functools.partial(slim_jobs, repo=True), "ListAdminWorkflowJobs")
+_brief(
+    functools.partial(slim_workflow_runs, repo=True),
+    "GetOrgWorkflowRuns",
+    "GetUserWorkflowRuns",
+    "ListAdminWorkflowRuns",
+)
+_compact(functools.partial(slim_jobs, repo=True), "GetOrgWorkflowJobs", "GetUserWorkflowJobs")
+
+
+@after("RepoGetAllCommits")
+def short_commits(result: Any, values: Values) -> Any:
+    if not values["brief"]:
+        return result
+    asked = {name for name in ("stat", "files", "verification") if values.get(name)}
+    return slim_commits(result, asked)
+
+
+@before("RepoGetAllCommits")
+def a_page_of_a_path_has_50_commits(values: Values) -> None:
+    # Gitea serves 50 whatever `limit` says, and with another one the place of the page is wrong.
+    if values.get("path"):
+        values["limit"] = 50
+
+
+@after("RepoGetCombinedStatusByRef")
+def sum_up_all_statuses(result: Any, values: Values) -> Any:
+    """Gitea's own sum covers one page only; the rule is that of modules/commitstatus."""
+    states = {status["status"] for status in result["statuses"]}
+    if states & {"error", "failure", "warning"}:
+        state = "failure"
+    else:
+        state = "success" if states and states <= {"success", "skipped"} else "pending"
+    return result | {"state": state, "total_count": len(result["statuses"])}
+
+
+after("RepoGetFileContentsPost")(files_answer)
 
 
 @after("RepoGetContents")

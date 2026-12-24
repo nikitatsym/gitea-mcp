@@ -13,73 +13,49 @@ from conftest import AgentSimulator, agent_session, mock_client
 REPO = {"owner": "me", "repo": "proj"}
 
 
-class Gitea:
-    """Serves numbered users in pages of at most `cap`, with or without the total."""
-
-    def __init__(self, count: int, cap: int, total: bool = True) -> None:
-        self.users = [{"id": i} for i in range(count)]
-        self.cap = cap
-        self.total = total
-        self.queries: list[dict[str, str]] = []
-
-    def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        query = dict(request.url.params)
-        self.queries.append(query)
-        size = min(int(query.get("limit", 30)), self.cap)
-        start = (int(query.get("page", 1)) - 1) * size
-        headers = {"X-Total-Count": str(len(self.users))} if self.total else {}
-        return httpx2.Response(200, json=self.users[start : start + size], headers=headers)
-
-    def ids(self, **params: Any) -> list[int]:
-        with agent_session(mock_client(self)) as agent:
-            return [u["id"] for u in agent.op("gitea_admin_read", "AdminSearchUsers", **params)]
-
-
-@pytest.mark.parametrize("total", [True, False])
-def test_a_list_without_a_page_is_whole_even_if_the_server_cuts_the_page_size(total) -> None:
-    gitea = Gitea(count=7, cap=3, total=total)
-
-    assert gitea.ids(limit=100, q="x") == list(range(7))
-    assert [q["page"] for q in gitea.queries][:3] == ["1", "2", "3"]
-    assert {(q["limit"], q["q"]) for q in gitea.queries} == {("100", "x")}
-
-
-def test_a_list_with_a_page_is_that_page_only() -> None:
-    gitea = Gitea(count=7, cap=50)
-
-    assert gitea.ids(page=2, limit=3) == [3, 4, 5]
-    assert gitea.queries == [{"page": "2", "limit": "3"}]
-
-
-@pytest.mark.parametrize(
-    ("operation", "items"), [("IssueListIssues", None), ("GetWorkflowRuns", "workflow_runs")]
-)
-def test_a_list_that_may_be_long_comes_in_pages_of_20(operation, items) -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        size, page = (int(request.url.params[name]) for name in ("limit", "page"))
-        found = [{"id": i} for i in range(45)][(page - 1) * size : page * size]
-        headers = {"X-Total-Count": "45"}
-        return httpx2.Response(200, json={items: found} if items else found, headers=headers)
-
-    def ids(**params: Any) -> list[int]:
-        found = agent.op("gitea_read", operation, **REPO, brief=False, **params)
-        return [item["id"] for item in found]
-
-    with agent_session(mock_client(handler)) as agent:
-        assert ids() == list(range(20))
-        assert ids(page=2) == list(range(20, 40))
-        assert ids(page=4) == []
-        assert ids(limit=30) == list(range(30))
-        text = agent.text("gitea_read", "help", search=operation)
-
-    assert "page?: int=1, limit?: int=20" in text
-    assert "To get the rest, ask for the next pages until one is empty." in text
-
-
 def _failure(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str:
     result = agent.outcome(group, operation, **params)
     assert result.is_error
     return result.content[0].text
+
+
+def test_a_redirect_is_an_error_that_names_the_new_place() -> None:
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(301, headers={"Location": "/api/v1/repos/me/renamed"})
+
+    with agent_session(mock_client(handler)) as agent:
+        error = _failure(agent, "gitea_write", "RepoEdit", **REPO, description="new")
+
+    assert error.startswith("API 301 PATCH /repos/me/proj: nothing was done, Gitea redirects to")
+    assert "/api/v1/repos/me/renamed" in error
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("operation", "params"),
+    [
+        ("OrgIsMember", {"org": "o", "username": "u"}),
+        ("GetMediaFile", REPO | {"filepath": "logo.png"}),
+        ("GetRepoArchive", REPO | {"archive": "main.zip"}),
+        ("DownloadActionArtifact", REPO | {"artifact_id": 1}),
+    ],
+)
+def test_a_redirect_that_belongs_to_the_operation_is_followed(operation, params) -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        paths.append(request.url.path)
+        if len(paths) == 1:
+            return httpx2.Response(302, headers={"Location": "/elsewhere"})
+        return httpx2.Response(200, json={})
+
+    with agent_session(mock_client(handler)) as agent:
+        agent.text("gitea_read", operation, **params)
+
+    assert paths[1:] == ["/elsewhere"]
 
 
 def _unreachable(request: httpx2.Request) -> httpx2.Response:
@@ -113,25 +89,13 @@ def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
         {"operation": "delete", "path": "b", "sha": "1"},
     ]
     with agent_session(mock_client(handler)) as agent:
-        agent.op("gitea_write", "RepoChangeFiles", **REPO, files=files)
+        agent.op("gitea_delete", "RepoChangeAndDeleteFiles", **REPO, files=files)
         misspelled = [{"operation": "create", "path": "a", "contents": "x"}]
         error = _failure(agent, "gitea_write", "RepoChangeFiles", **REPO, files=misspelled)
 
     content = base64.b64encode("\u00e9\n".encode()).decode()
     assert bodies == [{"files": [files[0] | {"content": content}, files[1]]}]
     assert "files.0.contents - Extra inputs are not permitted" in error
-
-
-def test_a_repository_can_be_edited_but_not_published() -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, json=json.loads(request.content))
-
-    with agent_session(mock_client(handler)) as agent:
-        edited = agent.op("gitea_write", "RepoEdit", **REPO, description="new")
-        error = _failure(agent, "gitea_write", "RepoEdit", **REPO, private=False)
-
-    assert edited == {"description": "new"}
-    assert error.startswith("Public repos are not allowed")
 
 
 @pytest.mark.parametrize(

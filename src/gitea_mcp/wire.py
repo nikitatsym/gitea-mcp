@@ -9,7 +9,7 @@ from urllib.parse import quote
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
-from .client import GiteaClient
+from .client import End, GiteaClient
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,13 +38,27 @@ class Binding:
     path: str
     inputs: tuple[Input, ...]
     models: Mapping[str, tuple[Field, ...]]
-    has_body: bool
-    is_text: bool
-    paged: bool
+    body: Literal["json", "text"] | None
+    response: Literal["json", "list", "text", "either"]
+    """`list` is JSON too, but Gitea may answer null for an empty one."""
+    pages: Literal["all", "one"] | None
+    """How a list in pages is served without `page`: the whole of it, or its first page."""
     items: str | None
+    """The field of the answer that holds the list, if the answer is not the list itself."""
+    fields: bool
+    """Whether the other fields of the answer are for the caller too."""
+    end: End
+    redirects: bool
 
 
-def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Any:
+@dataclass(frozen=True, slots=True)
+class Answer:
+    data: Any
+    last: bool | None = None
+    """For one page of a list, whether it is the last one."""
+
+
+def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Answer:
     """Send the request; an input that is not in `values` is not sent."""
     path = binding.path
     query: list[tuple[str, str]] = []
@@ -55,22 +69,52 @@ def call(client: GiteaClient, binding: Binding, values: dict[str, Any]) -> Any:
         elif target.name in values:
             value = _plain(values[target.name], target.encoding, binding.models)
         else:
+            if target.place == "path":
+                path = path.replace(f"/{{{target.wire}}}", "")
             continue
         if target.place == "body":
             body[target.wire] = value
         elif target.place == "query":
             query += [(target.wire, text) for text in _query_texts(target.wire, value)]
         else:
-            path = path.replace(f"{{{target.wire}}}", _segment(target.wire, value))
-    if binding.paged and "page" not in values:
-        return client.paginate(path, query, binding.items)
-    json = body if binding.has_body else None
-    response = client.request(binding.method, path, params=query, json=json)
-    if binding.is_text:
+            path = path.replace(f"{{{target.wire}}}", segment(target.wire, value))
+    if binding.pages:
+        whole = binding.pages == "all" and "page" not in values
+        read = client.read_all if whole else client.read_page
+        page = read(path, query, binding.items, binding.end)
+        data = page.answer | {binding.items: page.items} if binding.fields else page.items
+        return Answer(data, None if whole else page.last)
+    return Answer(_send(client, binding, path, query, body))
+
+
+def _send(
+    client: GiteaClient,
+    binding: Binding,
+    path: str,
+    query: list[tuple[str, str]],
+    body: dict[str, Any],
+) -> Any:
+    if binding.body == "text":
+        (text,) = body.values()
+        headers = {"Content-Type": "text/plain"}
+        response = client.request(
+            binding.method, path, params=query, content=text.encode(), headers=headers
+        )
+    else:
+        json = body if binding.body else None
+        response = client.request(
+            binding.method, path, params=query, json=json, follow_redirects=binding.redirects
+        )
+    kind = binding.response
+    if kind == "either":
+        content_type = response.headers.get("content-type", "")
+        kind = "json" if content_type.startswith("application/json") else "text"
+    if kind == "text":
         return _text(path, response.content)
     if not response.content:
         return None
-    return response.json()[binding.items] if binding.items else response.json()
+    data = response.json()
+    return [] if data is None and kind == "list" else data
 
 
 def _text(path: str, content: bytes) -> str:
@@ -105,7 +149,8 @@ def _query_texts(wire: str, value: Any) -> list[str]:
     return [str(value).lower() if isinstance(value, bool) else str(value)]
 
 
-def _segment(wire: str, value: Any) -> str:
+def segment(wire: str, value: Any) -> str:
+    """`value` as one segment of a path."""
     # Empty and dot segments would lead to another endpoint, maybe one of another group.
     if value in ("", ".", ".."):
         raise ValueError(f"{wire}: {value!r} does not name anything")

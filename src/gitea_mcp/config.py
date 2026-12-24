@@ -9,6 +9,9 @@ class Settings(BaseSettings):
 # Not an environment variable: only the --allow-public flag controls it.
 _allow_public: bool = False
 
+NOT_PUBLIC = "this server runs without --allow-public"
+"""Why something public is refused, for descriptions and errors."""
+
 
 def allow_public() -> bool:
     return _allow_public
