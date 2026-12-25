@@ -2,10 +2,10 @@
  "models": {
   "ChangeFileOperation": [
    {"name": "content", "type": "string", "needed_if": {"operation": ["create", "update", "upload"]}, "only_if": {"operation": ["create", "update", "upload"]}, "doc": "The new content as plain text; \"\" makes the file empty. Needed if operation is create, update or upload, refused otherwise."},
-   {"name": "from_path", "type": "string", "needed_if": {"operation": ["rename"]}, "only_if": {"operation": ["update", "upload", "rename"]}, "doc": "The path to move the file from. Needed if operation is rename. Taken only if operation is update, upload or rename."},
+   {"name": "from_path", "type": "string", "empty": "name the file to move; if none moves, omit it", "needed_if": {"operation": ["rename"]}, "only_if": {"operation": ["update", "upload", "rename"]}, "doc": "The path to move the file from. Not empty: name the file to move; if none moves, omit it. Needed if operation is rename. Taken only if operation is update, upload or rename."},
    {"name": "operation", "type": {"enum": ["create", "update", "upload", "rename", "delete"]}, "required": true, "doc": "indicates what to do with the file: \"create\" for creating a new file, \"update\" for updating an existing file, \"upload\" for creating or updating a file, \"rename\" for renaming a file, and \"delete\" for deleting an existing file."},
    {"name": "path", "type": "string", "required": true, "doc": "path to the existing or new file."},
-   {"name": "sha", "type": "string", "needed_if": {"operation": ["update", "delete"]}, "only_if": {"operation": ["update", "upload", "rename", "delete"]}, "doc": "The blob SHA of the existing file, at from_path if that is given. Without it upload replaces the file unchecked. Needed if operation is update or delete. Taken only if operation is update, upload, rename or delete."}
+   {"name": "sha", "type": "string", "empty": "pass the one that RepoGetContentsExt shows; for an unchecked upload omit it", "needed_if": {"operation": ["update", "delete"]}, "only_if": {"operation": ["update", "upload", "rename", "delete"]}, "doc": "The blob SHA of the existing file, at from_path if that is given. Without it upload replaces the file unchecked. Not empty: pass the one that RepoGetContentsExt shows; for an unchecked upload omit it. Needed if operation is update or delete. Taken only if operation is update, upload, rename or delete."}
   ],
   "CommitDateOptions": [
    {"name": "author", "type": "datetime", "doc": "Author is the author date for the commit. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
@@ -2865,7 +2865,7 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "doc": "list of file operations."},
+    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "empty": "name a file to change", "doc": "list of file operations. Not empty: name a file to change."},
     {"name": "author", "type": {"model": "Identity"}},
     {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
     {"name": "committer", "type": {"model": "Identity"}},
@@ -2884,7 +2884,7 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "doc": "list of file operations."},
+    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "empty": "name a file to change", "doc": "list of file operations. Not empty: name a file to change."},
     {"name": "author", "type": {"model": "Identity"}},
     {"name": "branch", "type": "string", "doc": "branch (optional) is the base branch for the changes. If not supplied, the default branch is used."},
     {"name": "committer", "type": {"model": "Identity"}},
@@ -3698,7 +3698,7 @@
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
     {"name": "branch", "type": "string", "required": true, "empty": "name the branch to start from", "doc": "The branch to start from; it does not change. Not empty: name the branch to start from."},
-    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "doc": "list of file operations."},
+    {"name": "files", "type": {"list": {"model": "ChangeFileOperation"}}, "required": true, "empty": "name a file to change", "doc": "list of file operations. Not empty: name a file to change."},
     {"name": "new_branch", "type": "string", "required": true, "empty": "name the branch to overwrite", "doc": "The branch to overwrite, not the same as branch. Gitea makes it if it does not exist. Not empty: name the branch to overwrite."},
     {"name": "author", "type": {"model": "Identity"}},
     {"name": "committer", "type": {"model": "Identity"}},
@@ -4721,7 +4721,7 @@
     {"name": "from_path", "type": "string", "only_if": {"sha": "given"}, "doc": "The path to move the file from; sha is then of the file there. Taken only if sha is given."},
     {"name": "message", "type": "string", "doc": "message (optional) is the commit message of the changes. If not supplied, a default message will be used."},
     {"name": "new_branch", "type": "string", "doc": "new_branch (optional) will make a new branch from base branch for the changes. If not supplied, the changes will be committed to the base branch."},
-    {"name": "sha", "type": "string", "doc": "the blob ID (SHA) for the file that already exists to update, or leave it empty to create a new file."},
+    {"name": "sha", "type": "string", "empty": "omit it to create the file", "doc": "The blob SHA of the existing file, at from_path if that is given. Without it the call creates the file. Not empty: omit it to create the file."},
     {"name": "signoff", "type": "bool", "doc": "Add a Signed-off-by trailer by the committer at the end of the commit log message."}
    ],
    "closed": [

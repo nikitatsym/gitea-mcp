@@ -73,13 +73,19 @@ def test_files(agent: AgentSimulator) -> None:
         ({"operation": "rename", "path": "dir/c"}, "path 'dir/c': from_path is needed"),
         ({"operation": "delete", "path": "dir/b", "from_path": "dir/a", "sha": sha("dir/a")}, "from_path is taken only if"),
         ({"operation": "create", "path": "dir/c", "from_path": "dir/a", "content": "x"}, "from_path is taken only if"),
+        ({"operation": "update", "path": "dir/b", "content": "x", "sha": ""}, "sha - must not be empty"),
+        ({"operation": "delete", "path": "dir/b", "sha": ""}, "sha - must not be empty"),
+        ({"operation": "rename", "path": "dir/b", "from_path": ""}, "from_path - must not be empty"),
     ]:
         for group, operation in [(WRITE, "RepoChangeFiles"), ("gitea_delete", "RepoChangeAndDeleteFiles")]:
-            _refused(agent, files, f"files.1 - .*{why}", operation, group, **REPO, files=[good, bad])
-    _refused(
-        agent, files, "from_path is taken only if sha is given",
-        "RepoUpdateFile", **REPO, filepath="dir/c", content="x", from_path="dir/a",
-    )
+            _refused(agent, files, rf"files\.1\b.*{why}", operation, group, **REPO, files=[good, bad])
+    for group, operation in [(WRITE, "RepoChangeFiles"), ("gitea_delete", "RepoChangeAndDeleteFiles")]:
+        _refused(agent, files, "files - must not be empty", operation, group, **REPO, files=[])
+    for sha_, why in [({}, "from_path is taken only if sha is given"), ({"sha": ""}, "sha - must not be empty")]:
+        _refused(
+            agent, files, why,
+            "RepoUpdateFile", **REPO, filepath="dir/c", content="x", from_path="dir/a", **sha_,
+        )
 
     assert commit(good) == old | {"dir/a": "new"}
     assert commit({"operation": "update", "path": "dir/a", "content": "", "sha": sha("dir/a")}) == old | {"dir/a": ""}
@@ -87,6 +93,22 @@ def test_files(agent: AgentSimulator) -> None:
     moved = {"operation": "update", "path": "dir/d", "from_path": "dir/c", "content": "3", "sha": sha("dir/c")}
     assert commit(moved) == {"dir/a": "", "dir/d": "3"}
     assert commit({"operation": "delete", "path": "dir/a", "sha": sha("dir/a")}) == {"dir/d": "3"}
+
+
+def test_a_force_push_of_no_files(agent: AgentSimulator) -> None:
+    agent.op(WRITE, "RepoCreateFile", **REPO, filepath="own", content="x", new_branch="target")
+
+    def state() -> tuple[list[str], list[str]]:
+        commits = agent.op(READ, "RepoGetAllCommits", **REPO, sha="target")["items"]
+        return [commit["sha"] for commit in commits], [
+            entry["path"] for entry in agent.op(READ, "RepoGetContentsList", **REPO, ref="target")
+        ]
+
+    assert "own" in state()[1]
+    _refused(
+        agent, state, "files - must not be empty",
+        "RepoForcePushFiles", "gitea_execute", **REPO, branch="main", new_branch="target", files=[],
+    )
 
 
 def test_topics(agent: AgentSimulator) -> None:

@@ -67,14 +67,20 @@ doc = "The new content as plain text; \"\" makes the file empty."
 [ChangeFileOperation.from_path]
 needed_if = { operation = ["rename"] }
 only_if = { operation = ["update", "upload", "rename"] }
-reason = "Omitted, a rename makes an empty commit. A create would remove the file there without checking its SHA, and a delete checks the SHA of this file but removes the one at path (services/repository/files/update.go)."
+empty = "name the file to move; if none moves, omit it"
+reason = "Omitted or empty, a rename makes an empty commit. A create would remove the file there without checking its SHA, and a delete checks the SHA of this file but removes the one at path (services/repository/files/update.go)."
 doc = "The path to move the file from."
 
 [ChangeFileOperation.sha]
 needed_if = { operation = ["update", "delete"] }
 only_if = { operation = ["update", "upload", "rename", "delete"] }
-reason = "Omitted, the handler changes or deletes whatever the file holds by now; a create ignores it (services/repository/files/update.go)."
+empty = "pass the one that RepoGetContentsExt shows; for an unchecked upload omit it"
+reason = "Omitted or empty, the handler changes or deletes whatever the file holds by now; a create ignores it (services/repository/files/update.go)."
 doc = "The blob SHA of the existing file, at from_path if that is given. Without it upload replaces the file unchecked."
+
+[ChangeFilesOptions.files]
+empty = "name a file to change"
+reason = "The handler makes an empty commit, and with force_push the other branch is lost to it (services/repository/files/update.go)."
 
 [CreateAccessTokenOption.name]
 doc = "Name of the token, unique among those of the user."
@@ -713,6 +719,11 @@ doc = "The new content as plain text."
 only_if = { sha = "given" }
 reason = "Without sha the handler creates the file and removes the one at from_path unchecked (routers/api/v1/repo/file.go)."
 doc = "The path to move the file from; sha is then of the file there."
+
+[UpdateFileOptions.sha]
+empty = "omit it to create the file"
+reason = "The handler takes an empty one for an omitted one, see from_path (routers/api/v1/repo/file.go)."
+doc = "The blob SHA of the existing file, at from_path if that is given. Without it the call creates the file."
 
 [UpdateRepoAvatarOption.image]
 type = "file"

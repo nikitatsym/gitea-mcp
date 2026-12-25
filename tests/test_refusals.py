@@ -66,8 +66,7 @@ MISSING_FILE_INPUTS = [
 ]
 
 
-@pytest.mark.parametrize(("file", "why"), MISSING_FILE_INPUTS)
-@pytest.mark.parametrize(
+OF_SEVERAL_FILES = pytest.mark.parametrize(
     ("group", "operation", "branches"),
     [
         (WRITE, "RepoChangeFiles", {}),
@@ -75,12 +74,37 @@ MISSING_FILE_INPUTS = [
         (EXECUTE, "RepoForcePushFiles", {"branch": "main", "new_branch": "old"}),
     ],
 )
+
+
+@pytest.mark.parametrize(("file", "why"), MISSING_FILE_INPUTS)
+@OF_SEVERAL_FILES
 def test_a_file_without_its_inputs_is_named(offline, group, operation, branches, file, why) -> None:
     with pytest.raises(ToolError) as refusal:
         offline.op(group, operation, **branches, **_files(**file))
 
     assert "  - files.1 - " in str(refusal.value)
     assert why in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    ("file", "empty"),
+    [
+        ({"operation": "update", "content": "x", "sha": ""}, "sha"),
+        ({"operation": "upload", "content": "x", "sha": ""}, "sha"),
+        ({"operation": "delete", "sha": ""}, "sha"),
+        ({"operation": "rename", "from_path": ""}, "from_path"),
+    ],
+)
+@OF_SEVERAL_FILES
+def test_an_empty_input_of_a_file_does_not_count_as_given(offline, group, operation, branches, file, empty) -> None:
+    with pytest.raises(ToolError, match=rf"  - files\.1\.{empty} - must not be empty: "):
+        offline.op(group, operation, **branches, **_files(path="b", **file))
+
+
+@OF_SEVERAL_FILES
+def test_a_commit_of_no_files_is_refused(offline, group, operation, branches) -> None:
+    with pytest.raises(ToolError, match="  - files - must not be empty: "):
+        offline.op(group, operation, **REPO, **branches, files=[])
 
 
 def test_a_deletion_is_not_taken_among_the_edits(offline: AgentSimulator) -> None:
@@ -263,6 +287,7 @@ REFUSED = [
     ("CreateOrgRepo", {"org": "o", "name": "r", "private": True, "gitignores": "Go"}, "gitignores is taken only if auto_init is true"),
     ("CreateCurrentUserRepo", {"name": "r", "private": True, "auto_init": False, "readme": "Default"}, "readme is taken only if auto_init is true"),
     ("RepoUpdateFile", REPO | {"filepath": "b", "content": "x", "from_path": "a"}, "from_path is taken only if sha is given"),
+    ("RepoUpdateFile", REPO | {"filepath": "b", "content": "x", "from_path": "a", "sha": ""}, "sha - must not be empty: "),
 ]
 
 
