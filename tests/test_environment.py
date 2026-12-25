@@ -1,4 +1,4 @@
-"""The integration tests go to the Gitea of tests/.env, whatever server the environment names."""
+"""The integration tests go to the Gitea of tests/.env, whatever server the environment names; nobody else gets there."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from conftest import TESTS_DIR
+import pytest
+from conftest import ENV_FILE, TEST_GITEA, TESTS_DIR
 
 PROBE = """
 import pytest
@@ -48,3 +49,22 @@ def test_the_environment_does_not_replace_the_file(tmp_path) -> None:
 
     assert result.returncode == 4, result.stdout
     assert "['GITEA_URL', 'GITEA_TOKEN'] not set in" in result.stderr
+
+
+@pytest.mark.integration
+def test_bootstrap_keeps_a_working_token_and_does_not_print_it() -> None:
+    before = ENV_FILE.read_text()
+
+    done = subprocess.run(
+        [sys.executable, TESTS_DIR.parent / "scripts" / "bootstrap.py"], capture_output=True, text=True, check=True
+    )
+
+    assert ENV_FILE.read_text() == before
+    assert TEST_GITEA["GITEA_TOKEN"] not in done.stdout + done.stderr
+
+
+@pytest.mark.integration
+def test_the_test_gitea_is_open_to_this_machine_only() -> None:
+    compose = ["docker", "compose", "-f", TESTS_DIR / "docker-compose.yml", "port", "gitea", "3000"]
+
+    assert subprocess.run(compose, capture_output=True, text=True, check=True).stdout.split() == ["127.0.0.1:3000"]

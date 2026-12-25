@@ -1,22 +1,7 @@
 #!/usr/bin/env python3
-"""Wait for the test Gitea container to be ready and seed an admin + API token.
+"""Wait for the test Gitea and write its address, an admin and a token to tests/.env.
 
-Usage: `uv run python scripts/bootstrap.py`
-
-Exports:
-  - Writes GITEA_URL, GITEA_TOKEN, GITEA_ADMIN_USER, GITEA_ADMIN_PASSWORD
-    to `tests/.env` for pytest + interactive shells.
-  - Prints the token to stdout on success.
-
-Idempotent: safe to re-run.
-  - If `tests/.env` already holds a token that still works against the running
-    instance (`GET /api/v1/version` with `Authorization: token ...` returns
-    200), the script no-ops and prints the existing token.
-  - Otherwise it deletes the named token (ignoring 404) and POSTs a fresh one,
-    overwriting `tests/.env`.
-
-Both DELETE and POST against `/users/{user}/tokens` require HTTP Basic auth
-(admin user/password) — token-based auth is rejected for these endpoints.
+A token there that still works is kept.
 """
 
 from __future__ import annotations
@@ -78,9 +63,6 @@ def wait_for_ready(url: str, timeout: int) -> None:
 
 
 def ensure_admin_user() -> None:
-    """Create the admin user via `gitea admin user create` inside the container.
-
-    Ignores 'already exists' so re-running is safe."""
     result = _docker_exec(
         "gitea", "admin", "user", "create",
         "--username", ADMIN_USER,
@@ -102,7 +84,7 @@ def ensure_admin_user() -> None:
 
 
 def existing_token_works(url: str) -> str | None:
-    """If tests/.env carries a token that authenticates, return it; else None."""
+    """The token in tests/.env, if Gitea still takes it."""
     if not ENV_FILE.exists():
         return None
     token: str | None = None
@@ -114,9 +96,6 @@ def existing_token_works(url: str) -> str | None:
     if not token:
         return None
     try:
-        # Probe a write-scoped endpoint so we don't accept a token that's
-        # missing the scopes we need for the test suite — `/user` requires
-        # any non-anonymous token.
         r = httpx2.get(
             f"{url}/api/v1/user",
             headers={"Authorization": f"token {token}"},
@@ -131,8 +110,6 @@ def existing_token_works(url: str) -> str | None:
 
 
 def delete_existing_token(url: str, name: str) -> None:
-    """DELETE the named token if it exists. Uses HTTP Basic auth — token
-    auth is rejected by /users/{user}/tokens endpoints."""
     r = httpx2.delete(
         f"{url}/api/v1/users/{ADMIN_USER}/tokens/{name}",
         auth=(ADMIN_USER, ADMIN_PASS),
@@ -141,11 +118,8 @@ def delete_existing_token(url: str, name: str) -> None:
     if r.status_code in (200, 204):
         print(f"[bootstrap] deleted stale token {name!r}")
     elif r.status_code == 404:
-        # Token doesn't exist — that's fine, nothing to delete.
         pass
     else:
-        # Don't abort; the subsequent POST may still succeed if 422 was about
-        # something else, but surface the situation for diagnosis.
         print(
             f"[bootstrap] WARN: unexpected status {r.status_code} from DELETE "
             f"tokens/{name}: {r.text}"
@@ -170,14 +144,12 @@ def create_token(url: str, name: str) -> str:
 def write_env_file(url: str, token: str) -> None:
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     ENV_FILE.write_text(
-        f"# Written by scripts/bootstrap.py - consumed by tests and local shells\n"
         f"GITEA_URL={url}\n"
         f"GITEA_TOKEN={token}\n"
         f"GITEA_ADMIN_USER={ADMIN_USER}\n"
         f"GITEA_ADMIN_PASSWORD={ADMIN_PASS}\n",
         encoding="utf-8",
     )
-    print(f"[bootstrap] wrote {ENV_FILE}")
 
 
 def main() -> int:
@@ -192,19 +164,12 @@ def main() -> int:
 
     ensure_admin_user()
 
-    existing = existing_token_works(GITEA_URL)
-    if existing:
-        print("[bootstrap] existing token still valid — no-op")
-        # Refresh the env file in case admin user/password changed; token stays.
-        write_env_file(GITEA_URL, existing)
-        print(f"[bootstrap] OK — token: {existing}")
-        return 0
-
-    delete_existing_token(GITEA_URL, TOKEN_NAME)
-    token = create_token(GITEA_URL, TOKEN_NAME)
+    token = existing_token_works(GITEA_URL)
+    if token is None:
+        delete_existing_token(GITEA_URL, TOKEN_NAME)
+        token = create_token(GITEA_URL, TOKEN_NAME)
     write_env_file(GITEA_URL, token)
-    print(f"[bootstrap] OK — token: {token}")
-    print(f"[bootstrap] For interactive shell: `source {ENV_FILE.relative_to(ROOT)}`")
+    print("[bootstrap] the test Gitea is ready, its credentials are in tests/.env")
     return 0
 
 

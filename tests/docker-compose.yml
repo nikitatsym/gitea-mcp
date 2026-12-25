@@ -16,7 +16,8 @@ services:
       - GITEA__security__DISABLE_GIT_HOOKS=false
       - GITEA__migrations__ALLOW_LOCALNETWORKS=true
     ports:
-      - "3000:3000"
+      # Its admin has a known password and may set git hooks, which run commands.
+      - "127.0.0.1:3000:3000"
     volumes:
       - gitea-data:/data
 
