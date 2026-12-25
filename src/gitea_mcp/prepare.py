@@ -23,13 +23,13 @@ def validate_brief(body: str | None) -> None:
     """Raise ToolError if brief requirement is on and body lacks a valid <brief> tag."""
     if _BRIEF_MAX == 0:
         return
-    if not body or not _BRIEF_RE.search(body):
+    brief = _extract_brief(body)
+    if not brief:
         raise ToolError(
             "body must contain a <brief>one-line summary</brief> tag. "
             "Add it at the top of the body text."
         )
-    brief = _extract_brief(body)
-    if brief and len(brief) > _BRIEF_MAX:
+    if len(brief) > _BRIEF_MAX:
         raise ToolError(
             f"<brief> too long: {len(brief)} chars, max {_BRIEF_MAX}. "
             "Keep it to a concise one-liner."

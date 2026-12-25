@@ -32,6 +32,10 @@ class TestValidateBrief:
         with pytest.raises(ToolError, match="must contain"):
             _prepare_mod.validate_brief("Body without brief tag")
 
+    def test_blank_brief_raises(self):
+        with pytest.raises(ToolError, match="must contain"):
+            _prepare_mod.validate_brief("<brief> </brief>\n\nBody.")
+
     def test_none_body_raises(self):
         with pytest.raises(ToolError, match="must contain"):
             _prepare_mod.validate_brief(None)
