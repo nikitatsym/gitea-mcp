@@ -96,7 +96,7 @@ def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
         ("RepoGetContents", [], "docs is a directory; list it with RepoGetDirContents"),
         (
             "RepoGetDirContents", {},
-            "docs is not a directory; RepoGetContents tells what it is, RepoGetRawFileOrLFS gets the content of a file",
+            "docs is not a directory; RepoGetContentsExt tells what it is, RepoGetRawFileOrLFS gets the content of a file",
         ),
     ],
 )

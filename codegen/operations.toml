@@ -236,7 +236,7 @@ redirects = true
 
 [ForceCancelWorkflowRun]
 group = "gitea_execute"
-doc = "Force-cancel a workflow run\n\nCancels a workflow run without waiting for its runners to acknowledge the cancellation. The jobs are marked cancelled at once and anything a runner reports for them afterwards is discarded. Only use this endpoint when the workflow run does not respond to `POST /repos/{owner}/{repo}/actions/runs/{run}/cancel`.\n\nAnswers in the compact form."
+doc = "Cancel a workflow run that CancelWorkflowRun has not stopped.\n\nIts jobs are marked cancelled at once, and Gitea discards what a runner reports for them afterwards.\n\nAnswers in the compact form."
 
 [GenerateRepo]
 group = "gitea_write"
@@ -1186,13 +1186,17 @@ doc = "Get the file of a release attachment."
 
 [RepoEdit]
 group = "gitea_write"
+doc = """Edit a repository; what is omitted stays as it is.
+
+Turning off has_issues, has_projects, has_pull_requests or has_wiki drops the settings of that feature,
+and turning it on again starts with the defaults. Read them with RepoGet before and pass them along."""
 
 [RepoEditBranchProtection]
 group = "gitea_admin_write"
 doc = """Edit a branch protection of a repository.
 
-What is omitted stays as it is, but turning off enable_push, enable_force_push or enable_bypass_allowlist
-also drops what depends on it."""
+What is omitted stays as it is, but turning off enable_push, enable_force_push, one of their lists or
+enable_bypass_allowlist also drops what depends on it."""
 
 [RepoEditGitHook]
 group = "gitea_admin_write"
@@ -1295,13 +1299,17 @@ doc = "Get the merged pull request of the commit.\n\nA 404 error if the commit d
 group = "gitea_read"
 doc = """Get the metadata of a file, or the target of a symlink or a submodule.
 
-A change of the file needs its `sha`. RepoGetRawFileOrLFS gets the content."""
+Prefer RepoGetContentsExt, which can give all of it: here Gitea also sends the content of the file, and
+the server reads it only to drop it. RepoGetRawFileOrLFS gets the content."""
+
+[RepoGetContents.amend.filepath]
+doc = "Path of a file, a symlink or a submodule. For a directory call RepoGetDirContents."
 
 [RepoGetContentsExt]
 group = "gitea_read"
 doc = """Get the metadata of a file, a symlink or a submodule in `file_contents`, or of the entries of a directory in `dir_contents`.
 
-RepoGetRawFileOrLFS gets the content of a file."""
+A change of a file needs its `sha`. RepoGetRawFileOrLFS gets the content of a file."""
 
 [RepoGetContentsList]
 group = "gitea_read"
@@ -1311,6 +1319,9 @@ doc = "List the root directory of a repository."
 group = "gitea_read"
 endpoint = "repoGetContents"
 doc = "List a directory of a repository other than the root."
+
+[RepoGetDirContents.amend.filepath]
+doc = "Path of the directory."
 
 [RepoGetEditorConfig]
 group = "gitea_read"

@@ -533,6 +533,44 @@ def test_settings_of_a_repository(agent: AgentSimulator) -> None:
     assert edit(has_issues=True)["external_tracker"] is None
 
 
+def test_a_repository_as_the_descriptions_say(agent: AgentSimulator) -> None:
+    """What an edit changes beyond the fields that it names, and what stays after an error."""
+    own = {"owner": ORG, "repo": "features"}
+    agent.op(WRITE, "CreateOrgRepo", org=ORG, name="features", private=True, auto_init=True, default_branch="main")
+
+    def edit(**settings: Any) -> dict[str, Any]:
+        agent.op(WRITE, "RepoEdit", **own, **settings)
+        return agent.op(READ, "RepoGet", **own)
+
+    try:
+        pulls = {"allow_squash_merge": False, "default_merge_style": "rebase"}
+        assert edit(**pulls).items() >= pulls.items()
+        edit(has_projects=True, projects_mode="repo")
+        edit(has_projects=False, has_pull_requests=False)
+        found = edit(has_projects=True, has_pull_requests=True)
+        assert (found["projects_mode"], found["allow_squash_merge"], found["default_merge_style"]) == ("all", True, "merge")
+        assert edit(has_pull_requests=False, **pulls)["has_pull_requests"] is False
+        found = edit(allow_squash_merge=False)
+        assert (found["has_pull_requests"], found["default_merge_style"]) == (True, "merge")
+
+        text = "on: workflow_dispatch\njobs:\n  j:\n    runs-on: nobody\n    steps:\n      - run: 'true'\n"
+        agent.op(WRITE, "RepoCreateFile", **own, filepath=".gitea/workflows/w.yml", content=text)
+        workflow = own | {"workflow_id": "w.yml"}
+        agent.op(WRITE, "ActionsDisableWorkflow", **workflow)
+        states = []
+        for settings in ({"description": "x"}, {"has_actions": True}):
+            edit(**settings)
+            states.append(agent.op(READ, "ActionsGetWorkflow", **workflow)["state"])
+        assert states == ["disabled_manually", "active"]
+
+        with pytest.raises(ToolError, match="(?s)API 400 PATCH .*Gitea may have applied a part of this change"):
+            edit(description="kept", allow_merge_update=False, allow_rebase_update=False)
+        found = agent.op(READ, "RepoGet", **own)
+        assert (found["description"], found["allow_merge_update"]) == ("kept", True)
+    finally:
+        agent.op("gitea_delete", "RepoDelete", **own)
+
+
 def test_the_default_branch_of_an_empty_repository(agent: AgentSimulator) -> None:
     empty = {"owner": ORG, "repo": "empty"}
     agent.op(WRITE, "CreateOrgRepo", org=ORG, name="empty", private=True)

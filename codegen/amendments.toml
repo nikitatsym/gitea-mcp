@@ -194,13 +194,13 @@ doc = "Whose format to send. Not packagist: Gitea takes its settings in the web 
 doc = "Usernames, not IDs or display names."
 
 [CreateIssueOption.body]
-doc = "The text as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+doc = "The text as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
 
 [CreateIssueOption.closed]
 doc = "Whether to close the issue at once."
 
 [CreateIssueOption.due_date]
-doc = "Only the date counts, the time of day is ignored."
+doc = "Gitea keeps the time of day too; a later edit takes only the date."
 
 [CreateIssueOption.labels]
 items = ["integer", "string"]
@@ -249,7 +249,10 @@ required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
 
 [CreatePullRequestOption.body]
-doc = "The description as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+doc = "The description as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
+
+[CreatePullRequestOption.due_date]
+doc = "Gitea keeps the time of day too; a later edit takes only the date."
 
 [CreatePullRequestOption.head]
 required = true
@@ -303,6 +306,9 @@ doc = "A readme template such as Default."
 
 [CreateStatusOption.context]
 doc = "Name of the check. The combined state takes the latest status of each context."
+
+[CreateStatusOption.state]
+doc = "The state to set."
 
 [CreateTagOption.message]
 doc = "Without a message the tag is lightweight."
@@ -369,7 +375,7 @@ doc = "false also turns off enable_force_push_allowlist and force_push_allowlist
 only_if = { enable_force_push = "given" }
 on_if = { enable_force_push = [true] }
 reason = "Without enable_force_push the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
-doc = "Whether only those on the force push allowlist may force-push."
+doc = "Whether only those on the force push allowlist may force-push. false also turns off force_push_allowlist_deploy_keys, and a later true does not turn it on again: pass it along."
 
 [EditBranchProtectionOption.enable_push]
 doc = "false also turns off enable_push_whitelist and push_whitelist_deploy_keys, and a later true does not turn them on again: pass them along."
@@ -378,7 +384,7 @@ doc = "false also turns off enable_push_whitelist and push_whitelist_deploy_keys
 only_if = { enable_push = "given" }
 on_if = { enable_push = [true] }
 reason = "Without enable_push the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
-doc = "Whether only those on the push whitelist may push."
+doc = "Whether only those on the push whitelist may push. false also turns off push_whitelist_deploy_keys, and a later true does not turn it on again: pass it along."
 
 [EditBranchProtectionOption.force_push_allowlist_deploy_keys]
 only_if = { enable_force_push_allowlist = "given" }
@@ -434,7 +440,7 @@ doc = "The events of the hook; they replace the old ones. issues and pull_reques
 doc = "Usernames of all assignees that the issue shall have; [] removes them."
 
 [EditIssueOption.body]
-doc = "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+doc = "The new text as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
 
 [EditIssueOption.content_version]
 doc = "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and keeps that text."
@@ -462,7 +468,7 @@ empty = "omit it to keep the title"
 reason = "The handler ignores an empty one (routers/api/v1/repo/issue.go)."
 
 [EditIssueOption.unset_due_date]
-doc = "true removes the due date."
+doc = "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."
 
 [EditLabelOption.color]
 doc = "Hex color of 6 or 3 digits, with or without #."
@@ -490,7 +496,7 @@ empty = "omit it to keep the branch"
 reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
 
 [EditPullRequestOption.body]
-doc = "The new description as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
+doc = "The new description as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
 
 [EditPullRequestOption.due_date]
 not_with = ["unset_due_date"]
@@ -514,6 +520,9 @@ reason = "The handler refuses an unknown one only after it has changed the other
 [EditPullRequestOption.title]
 empty = "omit it to keep the title"
 reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
+
+[EditPullRequestOption.unset_due_date]
+doc = "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."
 
 [EditReleaseOption.body]
 empty = "omit it to keep the text; Gitea cannot remove it"
@@ -559,8 +568,14 @@ only_if = { has_wiki = [true] }
 reason = "The handler ignores it without has_wiki (routers/api/v1/repo/repo.go)."
 doc = "A wiki outside of Gitea, instead of the built-in one."
 
+[EditRepoOption.has_actions]
+doc = "Whether the repository has Actions. true starts with the default settings, even if Actions were on already: the workflows that ActionsDisableWorkflow has disabled are enabled again."
+
 [EditRepoOption.has_issues]
 doc = "Whether the repository has issues. true without external_tracker turns the built-in tracker on and removes an external one with its settings."
+
+[EditRepoOption.has_pull_requests]
+doc = "Whether the repository has pull requests. false drops the settings of merges and updates, those of the same call too. If pull requests are off, one of these settings turns them on."
 
 [EditRepoOption.has_wiki]
 doc = "Whether the repository has a wiki. true without external_wiki turns the built-in wiki on and removes an external one."
@@ -652,7 +667,7 @@ reason = "Omitted, the handler makes a public repository (routers/api/v1/repo/re
 doc = "SHA of the tag object, the id of an annotated tag in RepoListTags; not a commit SHA."
 
 [GetBlob.sha]
-doc = "SHA of the blob, from RepoGetContents, GetTree or RepoListGitRefs; not of a commit."
+doc = "SHA of the blob, from RepoGetContentsExt, GetTree or RepoListGitRefs; not of a commit."
 
 [GetWorkflowRun.run]
 doc = "The id of the run from GetWorkflowRuns, not its run_number."
@@ -1034,12 +1049,12 @@ doc = "All labels the issue shall have; [] removes them. IDs from IssueListLabel
 [issueSearchIssues.labels]
 empty = "omit it to not filter by it"
 reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
-doc = "Comma separated names of labels: issues that have any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped."
+doc = "Comma separated names of labels: issues that have any of them. Gitea skips a name that it does not know. If it skips all of them, the call is refused, unless the page is empty: that does not tell whether the names exist."
 
 [issueSearchIssues.milestones]
 empty = "omit it to not filter by it"
 reason = "The handler takes an empty filter for none (routers/api/v1/repo/issue.go)."
-doc = "Comma separated names of milestones: issues in any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped."
+doc = "Comma separated names of milestones: issues in any of them. Gitea skips a name that it does not know. If it skips all of them, the call is refused, unless the page is empty: that does not tell whether the names exist."
 
 [issueSearchIssues.q]
 doc = "Search string. Gitea looks it up in an index: an issue changed a moment ago may be missing."
@@ -1163,6 +1178,9 @@ doc = "The id of the attachment, not its uuid."
 [repoGetAllCommits.files]
 doc = "Include the files that each commit affects. Omitted, only the full commits have them."
 
+[repoGetAllCommits.sha]
+doc = "Branch, tag or commit to start from. Omit it for the default branch."
+
 [repoGetAllCommits.stat]
 doc = "Include the number of added and deleted lines of each commit. Omitted, only the full commits have it."
 
@@ -1199,6 +1217,15 @@ doc = "Beginning of the names to list, without refs/: heads for branches, tags, 
 
 [repoResolvePullReviewComment.id]
 doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
+
+[repoSearch.archived]
+doc = "true for archived repositories only, false for the others only. Omit it for both."
+
+[repoSearch.is_private]
+doc = "true for private repositories only, false for public ones only. Omit it for both."
+
+[repoSearch.template]
+doc = "true for templates only, false for the others only. Omit it for both."
 
 [repoUnresolvePullReviewComment.id]
 doc = "The id of a comment from RepoGetPullReviewComments, not of the review."
@@ -1266,6 +1293,7 @@ reason = "The path needs a name, and the server can ask Gitea for its own."
 [userGetTokens.username]
 filled = "the user of the token of this server"
 reason = "The path needs a name, and the server can ask Gitea for its own."
+doc = "The user whose tokens to list."
 
 [userListActivityFeeds.only-performed-by]
 doc = "Only what this user did. Otherwise also what others did in repositories the user watches."

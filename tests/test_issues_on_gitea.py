@@ -55,6 +55,15 @@ def _state(agent: AgentSimulator, issue: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def test_a_new_issue_is_due_at_the_given_time_an_edited_one_at_the_end_of_the_day(agent: AgentSimulator) -> None:
+    due = "2031-05-06T23:00:00-03:00"
+    issue = REPO | {"index": agent.op(WRITE, "IssueCreateIssue", **REPO, title="due", body=BODY, due_date=due)["number"]}
+    assert agent.op(READ, "IssueGetIssue", **issue)["due_date"] == "2031-05-07T02:00:00Z"
+
+    agent.op(WRITE, "IssueEditIssue", **issue, due_date=due)
+    assert agent.op(READ, "IssueGetIssue", **issue)["due_date"] == "2031-05-07T02:59:59Z"
+
+
 def test_an_edit_keeps_what_it_does_not_name(agent: AgentSimulator, full: dict[str, Any]) -> None:
     (first, second), (one, two) = full["milestones"], full["projects"]
     made = agent.op(

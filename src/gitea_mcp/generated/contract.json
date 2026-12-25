@@ -356,9 +356,9 @@
     {"name": "team_id", "type": "int", "doc": "search only for repos that belong to the given team id."},
     {"name": "starredBy", "type": "int", "doc": "search only for repos that the user with the given id has starred."},
     {"name": "private", "type": "bool", "doc": "include private repositories this user has access to (defaults to true)."},
-    {"name": "is_private", "type": "bool", "doc": "show only pubic, private or all repositories (defaults to all)."},
-    {"name": "template", "type": "bool", "doc": "include template repositories this user has access to (defaults to true)."},
-    {"name": "archived", "type": "bool", "doc": "show only archived, non-archived or all repositories (defaults to all)."},
+    {"name": "is_private", "type": "bool", "doc": "true for private repositories only, false for public ones only. Omit it for both."},
+    {"name": "template", "type": "bool", "doc": "true for templates only, false for the others only. Omit it for both."},
+    {"name": "archived", "type": "bool", "doc": "true for archived repositories only, false for the others only. Omit it for both."},
     {"name": "mode", "type": "string", "doc": "type of repository to search for. Supported values are \"fork\", \"source\", \"mirror\" and \"collaborative\"."},
     {"name": "exclusive", "type": "bool", "doc": "if `uid` is given, search only for repos that the user owns."},
     {"name": "sort", "type": "string", "doc": "sort repos by attribute. Supported values are \"alpha\", \"created\", \"updated\", \"size\", \"git_size\", \"lfs_size\", \"stars\", \"forks\" and \"id\". Default is \"alpha\"."},
@@ -676,7 +676,7 @@
   },
   "ForceCancelWorkflowRun": {
    "group": "gitea_execute",
-   "doc": "Force-cancel a workflow run\n\nCancels a workflow run without waiting for its runners to acknowledge the cancellation. The jobs are marked cancelled at once and anything a runner reports for them afterwards is discarded. Only use this endpoint when the workflow run does not respond to `POST /repos/{owner}/{repo}/actions/runs/{run}/cancel`.\n\nAnswers in the compact form.",
+   "doc": "Cancel a workflow run that CancelWorkflowRun has not stopped.\n\nIts jobs are marked cancelled at once, and Gitea discards what a runner reports for them afterwards.\n\nAnswers in the compact form.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -766,7 +766,7 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "sha", "type": "string", "required": true, "doc": "SHA of the blob, from RepoGetContents, GetTree or RepoListGitRefs; not of a commit."}
+    {"name": "sha", "type": "string", "required": true, "doc": "SHA of the blob, from RepoGetContentsExt, GetTree or RepoListGitRefs; not of a commit."}
    ]
   },
   "GetCurrentToken": {
@@ -1165,9 +1165,9 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "title", "type": "string", "required": true},
     {"name": "assignees", "type": {"list": "string"}, "doc": "Usernames, not IDs or display names."},
-    {"name": "body", "type": "string", "doc": "The text as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
+    {"name": "body", "type": "string", "doc": "The text as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."},
     {"name": "closed", "type": "bool", "doc": "Whether to close the issue at once."},
-    {"name": "due_date", "type": "datetime", "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "due_date", "type": "datetime", "doc": "Gitea keeps the time of day too; a later edit takes only the date. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."},
     {"name": "milestone", "type": "int", "empty": "omit it for no milestone", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call. Not 0: omit it for no milestone."},
     {"name": "projects", "type": {"list": "int"}, "doc": "IDs of projects from RepoListProjects, OrgListProjects or UserListProjects."},
@@ -1421,7 +1421,7 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "index", "type": "int", "required": true, "doc": "index of the issue to edit."},
     {"name": "assignees", "type": {"list": "string"}, "doc": "Usernames of all assignees that the issue shall have; [] removes them."},
-    {"name": "body", "type": "string", "doc": "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
+    {"name": "body", "type": "string", "doc": "The new text as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."},
     {"name": "content_version", "type": "int", "doc": "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and keeps that text."},
     {"name": "due_date", "type": "datetime", "not_with": ["unset_due_date"], "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z. Not together with unset_due_date."},
     {"name": "milestone", "type": "int", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title; 0 takes the issue off its milestone. An unknown one refuses the call."},
@@ -1429,7 +1429,7 @@
     {"name": "ref", "type": "string", "doc": "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main; \"\" for none."},
     {"name": "state", "type": {"enum": ["open", "closed"]}},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "Not empty: omit it to keep the title."},
-    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date."}
+    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."}
    ],
    "closed": [
     {"name": "assignee", "why": "Gitea deprecates it: use assignees."}
@@ -1800,8 +1800,8 @@
    "doc": "Search for issues across the repositories that the user has access to",
    "inputs": [
     {"name": "state", "type": {"enum": ["open", "closed", "all"]}, "doc": "State of the issue. Default: \"open\"."},
-    {"name": "labels", "type": "string", "empty": "omit it to not filter by it", "doc": "Comma separated names of labels: issues that have any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped. Not empty: omit it to not filter by it."},
-    {"name": "milestones", "type": "string", "empty": "omit it to not filter by it", "doc": "Comma separated names of milestones: issues in any of them. If Gitea knows none of the names, the call is refused; one unknown name among known ones is skipped. Not empty: omit it to not filter by it."},
+    {"name": "labels", "type": "string", "empty": "omit it to not filter by it", "doc": "Comma separated names of labels: issues that have any of them. Gitea skips a name that it does not know. If it skips all of them, the call is refused, unless the page is empty: that does not tell whether the names exist. Not empty: omit it to not filter by it."},
+    {"name": "milestones", "type": "string", "empty": "omit it to not filter by it", "doc": "Comma separated names of milestones: issues in any of them. Gitea skips a name that it does not know. If it skips all of them, the call is refused, unless the page is empty: that does not tell whether the names exist. Not empty: omit it to not filter by it."},
     {"name": "q", "type": "string", "doc": "Search string. Gitea looks it up in an index: an issue changed a moment ago may be missing."},
     {"name": "type", "type": {"enum": ["issues", "pulls"]}, "doc": "Filter by issue type."},
     {"name": "since", "type": "datetime", "doc": "Only show issues updated after the given time (RFC 3339 format). RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
@@ -3087,8 +3087,8 @@
     {"name": "allow_maintainer_edit", "type": "bool", "doc": "Whether maintainers can edit the pull request."},
     {"name": "assignee", "type": "string", "doc": "The primary assignee username."},
     {"name": "assignees", "type": {"list": "string"}, "doc": "The list of assignee usernames."},
-    {"name": "body", "type": "string", "doc": "The description as markdown. Needed, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
-    {"name": "due_date", "type": "datetime", "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "body", "type": "string", "doc": "The description as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."},
+    {"name": "due_date", "type": "datetime", "doc": "Gitea keeps the time of day too; a later edit takes only the date. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."},
     {"name": "milestone", "type": "int", "doc": "The milestone ID to assign to the pull request."},
     {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames. Not the user of the token, who opens the pull request and cannot review it."},
@@ -3173,7 +3173,7 @@
     {"name": "sha", "type": "string", "required": true, "doc": "sha of the commit."},
     {"name": "context", "type": "string", "doc": "Name of the check. The combined state takes the latest status of each context."},
     {"name": "description", "type": "string", "doc": "Description provides a brief description of the status."},
-    {"name": "state", "type": {"enum": ["pending", "success", "error", "failure", "warning", "skipped"]}, "doc": "State represents the status state to set (pending, success, error, failure)."},
+    {"name": "state", "type": {"enum": ["pending", "success", "error", "failure", "warning", "skipped"]}, "doc": "The state to set."},
     {"name": "target_url", "type": "string", "doc": "TargetURL is the URL to link to for more details."}
    ]
   },
@@ -3467,7 +3467,7 @@
   },
   "RepoEdit": {
    "group": "gitea_write",
-   "doc": "Edit a repository's properties. Only fields that are set will be changed.",
+   "doc": "Edit a repository; what is omitted stays as it is.\n\nTurning off has_issues, has_projects, has_pull_requests or has_wiki drops the settings of that feature,\nand turning it on again starts with the defaults. Read them with RepoGet before and pass them along.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3490,12 +3490,12 @@
     {"name": "enable_prune", "type": "bool", "doc": "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."},
     {"name": "external_tracker", "type": {"model": "ExternalTracker"}, "only_if": {"has_issues": [true]}, "doc": "An issue tracker outside of Gitea. Without internal_tracker it also turns the built-in one off, and the settings of that one are lost. Taken only if has_issues is true."},
     {"name": "external_wiki", "type": {"model": "ExternalWiki"}, "only_if": {"has_wiki": [true]}, "doc": "A wiki outside of Gitea, instead of the built-in one. Taken only if has_wiki is true."},
-    {"name": "has_actions", "type": "bool", "doc": "either `true` to enable actions unit, or `false` to disable them."},
+    {"name": "has_actions", "type": "bool", "doc": "Whether the repository has Actions. true starts with the default settings, even if Actions were on already: the workflows that ActionsDisableWorkflow has disabled are enabled again."},
     {"name": "has_code", "type": "bool", "doc": "either `true` to enable code for this repository or `false` to disable it."},
     {"name": "has_issues", "type": "bool", "doc": "Whether the repository has issues. true without external_tracker turns the built-in tracker on and removes an external one with its settings."},
     {"name": "has_packages", "type": "bool", "doc": "either `true` to enable packages unit, or `false` to disable them."},
     {"name": "has_projects", "type": "bool", "doc": "either `true` to enable project unit, or `false` to disable them."},
-    {"name": "has_pull_requests", "type": "bool", "doc": "either `true` to allow pull requests, or `false` to prevent pull request."},
+    {"name": "has_pull_requests", "type": "bool", "doc": "Whether the repository has pull requests. false drops the settings of merges and updates, those of the same call too. If pull requests are off, one of these settings turns them on."},
     {"name": "has_releases", "type": "bool", "doc": "either `true` to enable releases unit, or `false` to disable them."},
     {"name": "has_wiki", "type": "bool", "doc": "Whether the repository has a wiki. true without external_wiki turns the built-in wiki on and removes an external one."},
     {"name": "ignore_whitespace_conflicts", "type": "bool", "doc": "either `true` to ignore whitespace for conflicts, or `false` to not ignore whitespace."},
@@ -3513,7 +3513,7 @@
   },
   "RepoEditBranchProtection": {
    "group": "gitea_admin_write",
-   "doc": "Edit a branch protection of a repository.\n\nWhat is omitted stays as it is, but turning off enable_push, enable_force_push or enable_bypass_allowlist\nalso drops what depends on it.",
+   "doc": "Edit a branch protection of a repository.\n\nWhat is omitted stays as it is, but turning off enable_push, enable_force_push, one of their lists or\nenable_bypass_allowlist also drops what depends on it.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3531,10 +3531,10 @@
     {"name": "enable_approvals_whitelist", "type": "bool"},
     {"name": "enable_bypass_allowlist", "type": "bool", "doc": "false also removes the names of users and teams from the bypass allowlist, and a later true does not bring them back."},
     {"name": "enable_force_push", "type": "bool", "doc": "false also turns off enable_force_push_allowlist and force_push_allowlist_deploy_keys, and a later true does not turn them on again: pass them along."},
-    {"name": "enable_force_push_allowlist", "type": "bool", "only_if": {"enable_force_push": "given"}, "on_if": {"enable_force_push": [true]}, "doc": "Whether only those on the force push allowlist may force-push. Taken only if enable_force_push is given. true is taken only if enable_force_push is true."},
+    {"name": "enable_force_push_allowlist", "type": "bool", "only_if": {"enable_force_push": "given"}, "on_if": {"enable_force_push": [true]}, "doc": "Whether only those on the force push allowlist may force-push. false also turns off force_push_allowlist_deploy_keys, and a later true does not turn it on again: pass it along. Taken only if enable_force_push is given. true is taken only if enable_force_push is true."},
     {"name": "enable_merge_whitelist", "type": "bool"},
     {"name": "enable_push", "type": "bool", "doc": "false also turns off enable_push_whitelist and push_whitelist_deploy_keys, and a later true does not turn them on again: pass them along."},
-    {"name": "enable_push_whitelist", "type": "bool", "only_if": {"enable_push": "given"}, "on_if": {"enable_push": [true]}, "doc": "Whether only those on the push whitelist may push. Taken only if enable_push is given. true is taken only if enable_push is true."},
+    {"name": "enable_push_whitelist", "type": "bool", "only_if": {"enable_push": "given"}, "on_if": {"enable_push": [true]}, "doc": "Whether only those on the push whitelist may push. false also turns off push_whitelist_deploy_keys, and a later true does not turn it on again: pass it along. Taken only if enable_push is given. true is taken only if enable_push is true."},
     {"name": "enable_status_check", "type": "bool"},
     {"name": "force_push_allowlist_deploy_keys", "type": "bool", "only_if": {"enable_force_push_allowlist": "given"}, "on_if": {"enable_force_push_allowlist": [true]}, "doc": "Taken only if enable_force_push_allowlist is given. true is taken only if enable_force_push_allowlist is true."},
     {"name": "force_push_allowlist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
@@ -3615,14 +3615,14 @@
     {"name": "assignee", "type": "string", "doc": "The new primary assignee username."},
     {"name": "assignees", "type": {"list": "string"}, "doc": "The new list of assignee usernames."},
     {"name": "base", "type": "string", "empty": "omit it to keep the branch", "doc": "The new base branch for the pull request. Not empty: omit it to keep the branch."},
-    {"name": "body", "type": "string", "doc": "The new description as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
+    {"name": "body", "type": "string", "doc": "The new description as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."},
     {"name": "content_version", "type": "int", "doc": "The current version of the pull request content to detect conflicts during editing."},
     {"name": "due_date", "type": "datetime", "not_with": ["unset_due_date"], "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z. Not together with unset_due_date."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "All labels the pull request shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."},
     {"name": "milestone", "type": "int", "empty": "IssueEditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call. Not 0: IssueEditIssue with milestone = 0 takes a pull request off its milestone."},
     {"name": "state", "type": {"enum": ["open", "closed"]}, "doc": "The new state for the pull request."},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "The new title for the pull request. Not empty: omit it to keep the title."},
-    {"name": "unset_due_date", "type": "bool", "doc": "Whether to remove the current deadline."}
+    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."}
    ]
   },
   "RepoEditRelease": {
@@ -3723,7 +3723,7 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "sha", "type": "string", "doc": "SHA or branch to start listing commits from (usually 'master')."},
+    {"name": "sha", "type": "string", "doc": "Branch, tag or commit to start from. Omit it for the default branch."},
     {"name": "path", "type": "string", "doc": "filepath of a file/dir."},
     {"name": "since", "type": "datetime", "doc": "Only commits after this date will be returned (ISO 8601 format). RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "until", "type": "datetime", "doc": "Only commits before this date will be returned (ISO 8601 format). RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
@@ -3803,17 +3803,17 @@
   },
   "RepoGetContents": {
    "group": "gitea_read",
-   "doc": "Get the metadata of a file, or the target of a symlink or a submodule.\n\nA change of the file needs its `sha`. RepoGetRawFileOrLFS gets the content.",
+   "doc": "Get the metadata of a file, or the target of a symlink or a submodule.\n\nPrefer RepoGetContentsExt, which can give all of it: here Gitea also sends the content of the file, and\nthe server reads it only to drop it. RepoGetRawFileOrLFS gets the content.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "filepath", "type": "string", "required": true, "doc": "path of the dir, file, symlink or submodule in the repo."},
+    {"name": "filepath", "type": "string", "required": true, "doc": "Path of a file, a symlink or a submodule. For a directory call RepoGetDirContents."},
     {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
    ]
   },
   "RepoGetContentsExt": {
    "group": "gitea_read",
-   "doc": "Get the metadata of a file, a symlink or a submodule in `file_contents`, or of the entries of a directory in `dir_contents`.\n\nRepoGetRawFileOrLFS gets the content of a file.",
+   "doc": "Get the metadata of a file, a symlink or a submodule in `file_contents`, or of the entries of a directory in `dir_contents`.\n\nA change of a file needs its `sha`. RepoGetRawFileOrLFS gets the content of a file.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3837,7 +3837,7 @@
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "filepath", "type": "string", "required": true, "doc": "path of the dir, file, symlink or submodule in the repo."},
+    {"name": "filepath", "type": "string", "required": true, "doc": "Path of the directory."},
     {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
    ]
   },
@@ -4576,9 +4576,9 @@
     {"name": "team_id", "type": "int", "doc": "search only for repos that belong to the given team id."},
     {"name": "starredBy", "type": "int", "doc": "search only for repos that the user with the given id has starred."},
     {"name": "private", "type": "bool", "doc": "include private repositories this user has access to (defaults to true)."},
-    {"name": "is_private", "type": "bool", "doc": "show only pubic, private or all repositories (defaults to all)."},
-    {"name": "template", "type": "bool", "doc": "include template repositories this user has access to (defaults to true)."},
-    {"name": "archived", "type": "bool", "doc": "show only archived, non-archived or all repositories (defaults to all)."},
+    {"name": "is_private", "type": "bool", "doc": "true for private repositories only, false for public ones only. Omit it for both."},
+    {"name": "template", "type": "bool", "doc": "true for templates only, false for the others only. Omit it for both."},
+    {"name": "archived", "type": "bool", "doc": "true for archived repositories only, false for the others only. Omit it for both."},
     {"name": "mode", "type": "string", "doc": "type of repository to search for. Supported values are \"fork\", \"source\", \"mirror\" and \"collaborative\"."},
     {"name": "exclusive", "type": "bool", "doc": "if `uid` is given, search only for repos that the user owns."},
     {"name": "sort", "type": "string", "doc": "sort repos by attribute. Supported values are \"alpha\", \"created\", \"updated\", \"size\", \"git_size\", \"lfs_size\", \"stars\", \"forks\" and \"id\". Default is \"alpha\"."},
@@ -5426,7 +5426,7 @@
    "group": "gitea_read",
    "doc": "List the access tokens of a user, without the secrets.\n\nGitea wants a password here and takes an access token in its place.",
    "inputs": [
-    {"name": "username", "type": "string", "doc": "username of to user whose access tokens are to be listed. Default: the user of the token of this server."},
+    {"name": "username", "type": "string", "doc": "The user whose tokens to list. Default: the user of the token of this server."},
     {"name": "password", "type": "string", "empty": "omit it to use the token of this server", "doc": "The password of the user, or an access token with the scope read:user or all. Default: the token of this server, which opens other users only if it is an admin's."}
    ],
    "closed": [

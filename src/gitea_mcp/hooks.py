@@ -393,7 +393,7 @@ def directory(result: Any, values: Values) -> Any:
     is_directory = isinstance(result, list)
     if not is_directory:
         raise ToolError(
-            f"{values['filepath']} is not a directory; RepoGetContents tells what it is, "
+            f"{values['filepath']} is not a directory; RepoGetContentsExt tells what it is, "
             "RepoGetRawFileOrLFS gets the content of a file"
         )
     return result

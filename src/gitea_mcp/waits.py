@@ -68,8 +68,8 @@ async def workflow_runs_wait(
         if not nothing_started(runs):
             return None
         return (
-            f"No workflow has started on this commit in {_START_LIMIT:g} s: there is no CI result, "
-            "and waiting longer will not bring one. The repository may have no CI for such a push."
+            f"No workflow has started on this commit in {_START_LIMIT:g} s, so there is no CI result. "
+            "The repository may have no CI for such a push."
         )
 
     def add_jobs(runs: list[dict[str, Any]], extras: dict[str, Any]) -> None:

@@ -137,7 +137,8 @@ The operations with access tokens of users, such as `UserCreateToken`, need a pa
 `password` they send `GITEA_TOKEN` in its place, without `username` they ask Gitea whose token it is.
 
 `IssueSearchIssues` searches all repositories, so it looks at the answer instead: if no issue found
-has any of the labels or milestones asked for, Gitea has dropped the filter, and the call fails.
+has any of the labels or milestones asked for, Gitea has dropped the filter, and the call fails. An
+empty answer does not tell whether Gitea knows them.
 
 A list comes back whole, as a plain list; an empty one is `[]`. With `page`, it is that page and the
 way to go on:
@@ -198,9 +199,13 @@ A host behind a gateway passes files by links, if it [says where they are](https
 
 - What the other operations answer about files of a repository, after a commit too, is without their
   content. The `sha` is there: a change of a file needs it.
-- Files are streamed, so their size does not matter for the memory of the server. An avatar and a blob
-  are the exceptions, which Gitea passes only as base64 inside JSON; it gives out a blob of at most
-  10 MiB by default.
+- The files of the table are streamed, so their size does not matter for the memory of the server. An
+  avatar and a blob are the exceptions, which Gitea passes only as base64 inside JSON; it gives out a
+  blob of at most 10 MiB by default.
+- In the same way Gitea sends the content of files with the answers of `RepoGetContents` and of the
+  operations that commit files, even if a commit only renames them. The server holds such an answer in
+  memory until it has dropped the content: by default at most 10 MiB of each file, of 30 files and about
+  100 MiB in all. `RepoGetContentsExt` has the same metadata without the content.
 - The token goes only to `GITEA_URL`. A storage that Gitea redirects to gets the request without it,
   and an attachment is fetched from `GITEA_URL` even if its `browser_download_url` names another host.
 - If Gitea or its storage refuses, answers with a page or breaks off, the call fails and leaves no file.
