@@ -65,6 +65,8 @@ class Input:
     """What the server sends if the caller omits it, or None for nothing."""
     filled: str
     """The same in words, for a value that the server has to find out."""
+    brief: str
+    """When a text has to have a <brief>: "always", so that it is needed, "if given", or "" for never."""
 
 
 class UnknownForm(Exception):
@@ -222,6 +224,7 @@ def _input(
         not_with=frozenset(amended.get("not_with", ())),
         default=amended.get("default"),
         filled=amended.get("filled", ""),
+        brief=amended.get("brief", ""),
     )
 
 

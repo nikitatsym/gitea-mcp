@@ -62,7 +62,7 @@ _USED |= {"additionalProperties", "x-deprecated"}
 # These come from the amendments.
 _RULES = ("needed_if", "only_if", "on_if", "not_with")
 _AMENDED = {"x-nullable", "x-encoding", "x-items", "x-keys", "x-empty", "x-name", "x-every_key"}
-_AMENDED |= {"x-unless_public", "x-max_bytes", "x-default", "x-filled"} | {f"x-{key}" for key in _RULES}
+_AMENDED |= {"x-unless_public", "x-max_bytes", "x-default", "x-filled", "x-brief"} | {f"x-{key}" for key in _RULES}
 # Says nothing about the value; uniqueItems stands only on strings, where it means nothing.
 _IGNORED = {"name", "in", "required", "x-go-name", "x-go-package", "x-go-enum-desc", "example"}
 _IGNORED |= {"uniqueItems"}
@@ -80,7 +80,7 @@ _ROW_KEYS = {"group", "endpoint", "renamed", "doc", "closed", "fixed", "extra", 
 _ROW_KEYS |= {"page_size", "end", "redirects", "whole", "amend", "also", "max_bytes", "too_large"}
 _AMENDMENT_KEYS = {"name", "type", "required", "nullable", "encoding", "items", "schema", "query"}
 _AMENDMENT_KEYS |= {"enum", "keys", "every_key", "empty", "max_bytes", "unless_public", *_RULES}
-_AMENDMENT_KEYS |= {"default", "filled", "doc", "reason"}
+_AMENDMENT_KEYS |= {"default", "filled", "brief", "doc", "reason"}
 
 # By the content types an endpoint declares; "either" leaves it to the answer's Content-Type.
 _RESPONSES = {
@@ -510,6 +510,10 @@ class Generator:
             if limit.keys() - {"is", "required"} or limit.get("is") not in _values(field["type"]):
                 raise Refused(f"{where}: `unless_public` does not fit the input")
             field["unless_public"] = limit
+        if brief := schema.get("x-brief"):
+            if brief not in ("always", "if given") or field["type"] != "string" or "description" not in schema:
+                raise Refused(f"{where}: `brief` does not fit the input")
+            field["brief"] = brief
         field |= {key: schema[f"x-{key}"] for key in _RULES if f"x-{key}" in schema}
         if isinstance(field["type"], str):
             doc.append(_DATE_DOCS.get(field["type"], ""))

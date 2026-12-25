@@ -245,8 +245,6 @@ REFUSED = [
     ("IssueCreateIssue", REPO | {"title": "t", "labels": [1, "bug"]}, "labels.list[int].1 - Input should be a valid integer"),
     ("RepoCreatePullRequest", REPO | {"title": "t", "head": "h", "base": "b", "labels": ["bug", 1]}, "labels.list[str].1 - Input should be a valid string"),
     # An issue.
-    ("IssueCreateIssue", REPO | {"title": "t"}, "body must contain a <brief>"),
-    ("IssueEditIssue", REPO | {"index": 1, "body": "no summary"}, "body must contain a <brief>"),
     ("IssueCreateIssue", REPO | {"title": "t", "milestone": 0}, "milestone - must not be 0: omit it for no milestone"),
     ("IssueEditIssue", REPO | {"index": 1, "state": "close"}, "state - Input should be 'open' or 'closed'"),
     (

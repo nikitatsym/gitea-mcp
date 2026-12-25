@@ -309,6 +309,15 @@ def test_a_limit_of_what_is_public_has_to_fit_the_input(limit) -> None:
         _generate(ROW, {"ThingOption": {"not": {"unless_public": limit, "reason": "r"}}})
 
 
+@pytest.mark.parametrize(("field", "brief"), [("text", "never"), ("flag", "always"), ("bare", "always")])
+def test_a_brief_goes_with_a_described_text(field: str, brief: str) -> None:
+    fields = {"text": {"type": "string", "description": "t"}, "flag": {"type": "boolean", "description": "f"}, "bare": {"type": "string"}}
+    amendments = {"ThingOption": {field: {"brief": brief, "reason": "r"}}}
+
+    with pytest.raises(generate.Refused, match=rf"^ThingEdit\.{field}: `brief` does not fit the input"):
+        _generate(ROW, amendments, _with(fields))
+
+
 def test_a_map_takes_its_keys_and_typed_values(monkeypatch) -> None:
     spec = _with({"config": {"type": "object", "additionalProperties": {"type": "string"}}})
     request, _ = _call(monkeypatch, spec, {"config": {"url": "u"}})

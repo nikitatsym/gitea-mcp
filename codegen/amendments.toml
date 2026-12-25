@@ -23,10 +23,12 @@
 #   not_with  other inputs that Gitea does not combine with this one
 #   unless_public { is = value }: without --allow-public refuse another value, and with
 #             `required = true` an omission too
+#   brief     refuse a text without a <brief>, unless MCP_GITEA_BRIEF_MAX is 0: "always", so that the
+#             text is needed, or "if given"
 #   schema    the body of an operation whose handler reads one that the spec does not declare
 #   query     the JSON type of a query input that the handler reads and the spec does not declare
 #   doc       the description; the generator adds what `keys`, `empty` and the rules say, the server
-#             what `unless_public` does
+#             what `unless_public` and `brief` do
 #   reason    what the handler does; needed for everything but `doc`
 
 [ActionsDisableWorkflow.workflow_id]
@@ -194,7 +196,9 @@ doc = "Whose format to send. Not packagist: Gitea takes its settings in the web 
 doc = "Usernames, not IDs or display names."
 
 [CreateIssueOption.body]
-doc = "The text as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
+brief = "always"
+reason = "Lists of issues leave the text out."
+doc = "The text as markdown."
 
 [CreateIssueOption.closed]
 doc = "Whether to close the issue at once."
@@ -249,7 +253,9 @@ required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
 
 [CreatePullRequestOption.body]
-doc = "The description as markdown. By default it is needed, with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
+brief = "always"
+reason = "Lists of pull requests leave the text out."
+doc = "The description as markdown."
 
 [CreatePullRequestOption.due_date]
 doc = "Gitea keeps the time of day too; a later edit takes only the date."
@@ -440,7 +446,9 @@ doc = "The events of the hook; they replace the old ones. issues and pull_reques
 doc = "Usernames of all assignees that the issue shall have; [] removes them."
 
 [EditIssueOption.body]
-doc = "The new text as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
+brief = "if given"
+reason = "Lists of issues leave the text out."
+doc = "The new text as markdown."
 
 [EditIssueOption.content_version]
 doc = "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and keeps that text."
@@ -496,7 +504,9 @@ empty = "omit it to keep the branch"
 reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
 
 [EditPullRequestOption.body]
-doc = "The new description as markdown, by default with a <brief>one-line summary</brief> of at most 100 characters, which lists show."
+brief = "if given"
+reason = "Lists of pull requests leave the text out."
+doc = "The new description as markdown."
 
 [EditPullRequestOption.due_date]
 not_with = ["unset_due_date"]

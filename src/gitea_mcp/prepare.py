@@ -1,39 +1,14 @@
 """Shared response formatting and validation helpers."""
 
-import os
 import re
 from collections.abc import Collection
-
-from mcp_plinth import ToolError
-
-_BRIEF_MAX = int(os.environ.get("MCP_GITEA_BRIEF_MAX", "100"))
 
 _BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
 
 
-def _extract_brief(body: str | None) -> str | None:
-    """Extract <brief>...</brief> summary from body text."""
-    if not body:
-        return None
-    m = _BRIEF_RE.search(body)
-    return m.group(1).strip() if m else None
-
-
-def validate_brief(body: str | None) -> None:
-    """Raise ToolError if brief requirement is on and body lacks a valid <brief> tag."""
-    if _BRIEF_MAX == 0:
-        return
-    brief = _extract_brief(body)
-    if not brief:
-        raise ToolError(
-            "body must contain a <brief>one-line summary</brief> tag. "
-            "Add it at the top of the body text."
-        )
-    if len(brief) > _BRIEF_MAX:
-        raise ToolError(
-            f"<brief> too long: {len(brief)} chars, max {_BRIEF_MAX}. "
-            "Keep it to a concise one-liner."
-        )
+def brief_of(body: str | None) -> str | None:
+    found = _BRIEF_RE.search(body or "")
+    return found.group(1).strip() if found else None
 
 
 # ── Slim functions ───────────────────────────────────────────────────────────
@@ -61,7 +36,7 @@ def _slim_issue(issue: dict, repo: bool) -> dict:
         "number": issue.get("number"),
         "title": issue.get("title"),
         "state": issue.get("state"),
-        "brief": _extract_brief(issue.get("body")),
+        "brief": brief_of(issue.get("body")),
         "labels": [label["name"] for label in issue.get("labels") or []],
         "assignees": [a["login"] for a in issue.get("assignees") or []],
         "updated_at": issue.get("updated_at"),

@@ -1,106 +1,91 @@
-"""The <brief> that a new text of an issue or a pull request must have."""
+"""The <brief> that a new text of an issue or a pull request must have, and what the schema says of it."""
 
-import importlib
-import json
+from __future__ import annotations
 
-import httpx2
+import os
+import subprocess
+import sys
+
 import pytest
-from conftest import agent_session, mock_client
-from mcp_plinth import ToolError
+from conftest import AgentSimulator
+from mcp_plinth import ROOT, Operation, ToolError
+from mcp_plinth.operation import bind, shown_schema
 
-import gitea_mcp.prepare as _prepare_mod
+from gitea_mcp.core import groups
+from gitea_mcp.operations import load
 
 REPO = {"owner": "me", "repo": "proj"}
-NEW_PULL = REPO | {"title": "t", "head": "h", "base": "b"}
+OTHERS = {
+    "IssueCreateIssue": REPO | {"title": "t"},
+    "RepoCreatePullRequest": REPO | {"title": "t", "head": "h", "base": "b"},
+    "IssueEditIssue": REPO | {"index": 1},
+    "RepoEditPullRequest": REPO | {"index": 1},
+}
+NEW = {"IssueCreateIssue", "RepoCreatePullRequest"}
 
 
-@pytest.fixture(autouse=True)
-def _require_brief_on(monkeypatch):
-    """Ensure brief validation is on for all tests (unless overridden)."""
-    monkeypatch.setenv("MCP_GITEA_BRIEF_MAX", "200")
-    importlib.reload(_prepare_mod)
-    yield
-    monkeypatch.delenv("MCP_GITEA_BRIEF_MAX", raising=False)
-    importlib.reload(_prepare_mod)
+@pytest.fixture(scope="module")
+def built() -> dict[int, dict[str, Operation]]:
+    """The operations as a server with each limit has them."""
+    found = {}
+    with pytest.MonkeyPatch.context() as patch:
+        for limit in (0, 5):
+            patch.setenv("MCP_GITEA_BRIEF_MAX", str(limit))
+            found[limit] = {o.name: o for o in load(groups | {ROOT.name: ROOT}) if o.name in OTHERS}
+    return found
 
 
-class TestValidateBrief:
-    def test_valid_brief(self):
-        _prepare_mod.validate_brief("<brief>Short summary</brief>\n\nFull body.")
-
-    def test_missing_brief_raises(self):
-        with pytest.raises(ToolError, match="must contain"):
-            _prepare_mod.validate_brief("Body without brief tag")
-
-    def test_blank_brief_raises(self):
-        with pytest.raises(ToolError, match="must contain"):
-            _prepare_mod.validate_brief("<brief> </brief>\n\nBody.")
-
-    def test_none_body_raises(self):
-        with pytest.raises(ToolError, match="must contain"):
-            _prepare_mod.validate_brief(None)
-
-    def test_empty_body_raises(self):
-        with pytest.raises(ToolError, match="must contain"):
-            _prepare_mod.validate_brief("")
-
-    def test_brief_too_long(self):
-        with pytest.raises(ToolError, match="too long"):
-            _prepare_mod.validate_brief(f"<brief>{'x' * 201}</brief>")
-
-    def test_brief_at_max_length(self):
-        _prepare_mod.validate_brief(f"<brief>{'x' * 200}</brief>")
-
-    def test_brief_multiline(self):
-        _prepare_mod.validate_brief("<brief>Line one\nline two</brief>\n\nBody.")
-
-
-class TestValidateBriefDisabled:
-    def test_no_brief_passes_when_disabled(self, monkeypatch):
-        monkeypatch.setenv("MCP_GITEA_BRIEF_MAX", "0")
-        importlib.reload(_prepare_mod)
-        _prepare_mod.validate_brief("No brief here, no problem")
-
-    def test_none_passes_when_disabled(self, monkeypatch):
-        monkeypatch.setenv("MCP_GITEA_BRIEF_MAX", "0")
-        importlib.reload(_prepare_mod)
-        _prepare_mod.validate_brief(None)
-
-
-class TestCustomMaxLength:
-    def test_custom_max_length(self, monkeypatch):
-        monkeypatch.setenv("MCP_GITEA_BRIEF_MAX", "50")
-        importlib.reload(_prepare_mod)
-        _prepare_mod.validate_brief(f"<brief>{'x' * 50}</brief>")
-        with pytest.raises(ToolError, match="too long"):
-            _prepare_mod.validate_brief(f"<brief>{'x' * 51}</brief>")
-
-
+@pytest.mark.parametrize("operation", OTHERS)
 @pytest.mark.parametrize(
-    ("operation", "params", "why"),
+    ("body", "why"),
     [
-        ("RepoCreatePullRequest", NEW_PULL, "must contain a <brief>"),
-        ("RepoCreatePullRequest", NEW_PULL | {"body": "text"}, "must contain a <brief>"),
-        ("RepoCreatePullRequest", NEW_PULL | {"body": f"<brief>{'x' * 201}</brief>"}, "<brief> too long"),
-        ("RepoCreatePullRequest", NEW_PULL | {"body": "<brief>b</brief> text"}, None),
-        ("RepoEditPullRequest", REPO | {"index": 1, "body": "text"}, "must contain a <brief>"),
-        ("RepoEditPullRequest", REPO | {"index": 1, "body": ""}, "must contain a <brief>"),
-        ("RepoEditPullRequest", REPO | {"index": 1, "body": "<brief>b</brief>"}, None),
-        ("RepoEditPullRequest", REPO | {"index": 1, "title": "t"}, None),
+        ("<brief>12345</brief>\n\ntext", None),
+        ("text <brief>\n1\n2\n</brief>", None),
+        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are taken"),
+        ("text", "must contain a <brief>summary</brief> of at most 5 characters"),
+        ("<brief> </brief> text", "must contain a <brief>"),
+        ("", "must contain a <brief>"),
     ],
 )
-def test_a_pull_request_needs_a_brief_as_an_issue_does(operation, params, why):
-    bodies = []
+def test_a_text_needs_a_brief_within_the_limit(built, operation: str, body: str, why: str | None) -> None:
+    params = OTHERS[operation] | {"body": body}
+    assert bind(operation, built[0][operation].params, params, "")["body"] == body
+    if why is None:
+        assert bind(operation, built[5][operation].params, params, "")["body"] == body
+        return
+    with pytest.raises(ToolError) as refusal:
+        bind(operation, built[5][operation].params, params, "")
+    assert f"  - body - {why}" in str(refusal.value)
 
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        bodies.append(json.loads(request.content).get("body"))
-        return httpx2.Response(200, json={})
 
-    with agent_session(mock_client(handler)) as agent:
-        result = agent.outcome("gitea_write", operation, **params)
-        shown = agent.op("gitea_write", "schema", op=operation)["properties"]["body"]
+@pytest.mark.parametrize("operation", OTHERS)
+def test_the_schema_tells_whether_a_text_is_needed_and_how_long_its_brief_may_be(built, operation: str) -> None:
+    limited, free = (shown_schema(built[limit][operation].params) for limit in (5, 0))
 
-    assert bodies == ([] if why else [params.get("body")])
-    assert result.is_error == bool(why)
-    assert (why or "") in result.content[0].text
-    assert "with a <brief>one-line summary</brief>" in shown["description"]
+    assert "body" not in free["required"]
+    assert free["properties"]["body"]["description"].endswith("in it, if there is one.")
+    assert ("body" in limited["required"]) == (operation in NEW)
+    assert "Include a <brief>summary</brief> of at most 5 characters" in limited["properties"]["body"]["description"]
+    assert "body" not in bind(operation, built[0][operation].params, OTHERS[operation], "")
+    if operation in NEW:
+        with pytest.raises(ToolError, match="  - body - Field required"):
+            bind(operation, built[5][operation].params, OTHERS[operation], "")
+    else:
+        assert "body" not in bind(operation, built[5][operation].params, OTHERS[operation], "")
+
+
+def test_help_marks_the_needed_text(offline: AgentSimulator) -> None:
+    for operation in OTHERS:
+        text = offline.text("gitea_write", "help", search=operation)
+        assert (f"{'body' if operation in NEW else 'body?'}: str" in text, "at most 100 characters" in text) == (True, True)
+
+
+@pytest.mark.parametrize("limit", ["-1", "many"])
+def test_a_wrong_limit_stops_the_server(limit: str) -> None:
+    started = subprocess.run(
+        [sys.executable, "-m", "gitea_mcp"],
+        env=os.environ | {"MCP_GITEA_BRIEF_MAX": limit}, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
+    )
+
+    assert started.returncode != 0
+    assert "mcp_gitea_brief_max" in started.stderr

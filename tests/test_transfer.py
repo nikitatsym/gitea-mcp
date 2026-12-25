@@ -40,7 +40,6 @@ from spec import (
     resolve,
 )
 
-from gitea_mcp import prepare
 from gitea_mcp.config import set_allow_public
 
 Mode = str | int
@@ -84,8 +83,7 @@ EMPTY_ZIP = b"PK\5\6" + bytes(18)
 
 
 @pytest.fixture(autouse=True)
-def _values_are_not_judged(monkeypatch) -> Iterator[None]:
-    monkeypatch.setattr(prepare, "_BRIEF_MAX", 0)
+def _public_values_are_taken() -> Iterator[None]:
     set_allow_public(True)
     yield
     set_allow_public(False)
@@ -140,7 +138,7 @@ def _together(fields: list[Input], mode: Mode, chosen: dict[str, Any]) -> list[I
         is_on = chosen.get(field.wire, True)
         return met(field.on_if if field.on_if and is_on else field.only_if)
 
-    needed = {field.wire for field in fields if field.needed_if and met(field.needed_if)}
+    needed = {field.wire for field in fields if field.needed_if and met(field.needed_if) or field.brief == "always"}
     passed |= needed
     # Without one input the next one may be out of place too.
     while out := {field.wire for field in fields if field.wire in passed and not let_in(field)}:
@@ -165,6 +163,10 @@ class _Values:
         for field in _together(fields, self._mode, chosen):
             if field.wire in chosen:
                 yield field, chosen[field.wire], chosen[field.wire]
+                continue
+            if field.brief:
+                text = f"<brief>{next(self._numbers)}</brief> {TEXT}"
+                yield field, text, text
                 continue
             # Nothing falsy names a thing in a path, and an empty list cannot be sent in a query.
             is_list = field.schema.get("type") == "array"

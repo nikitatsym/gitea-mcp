@@ -34,7 +34,6 @@ from .prepare import (
     slim_repos,
     slim_workflow_run,
     slim_workflow_runs,
-    validate_brief,
 )
 from .wire import save_file
 
@@ -125,17 +124,6 @@ def _compact(slim: Callable[[Any], Any], *operations: str) -> None:
 def no_public_fork(values: Values) -> None:
     if not allow_public():
         fork_is_private(values["owner"], values["repo"])
-
-
-@before("IssueCreateIssue", "RepoCreatePullRequest")
-def text_has_a_brief(values: Values) -> None:
-    validate_brief(values.get("body"))
-
-
-@before("IssueEditIssue", "RepoEditPullRequest")
-def new_text_has_a_brief(values: Values) -> None:
-    if "body" in values:
-        validate_brief(values["body"])
 
 
 @before("IssueCreateIssueAttachment", "IssueCreateIssueCommentAttachment", "RepoCreateReleaseAttachment")

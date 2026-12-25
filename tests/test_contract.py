@@ -49,7 +49,7 @@ def _object(
     for name in expected.keys() & offered.keys():
         field, shown = expected[name], offered[name]
         limit = {} if public else field.unless_public
-        required = field.required or limit.get("required", False)
+        required = field.required or limit.get("required", False) or field.brief == "always"
         if (name in seen.get("required", [])) != required:
             problems.append(f"{where}.{name}: required should be {required}")
         if shown.get("const") != limit.get("is"):
@@ -78,6 +78,7 @@ def _to_tell(field: Input) -> Iterator[str]:
     yield from field.schema.get("propertyNames", {}).get("enum", ())
     yield from field.not_with
     yield f"Default: {field.filled}" if field.filled else ""
+    yield "a <brief>summary</brief> of at most 100 characters" if field.brief else ""
     for conditions in (field.needed_if, field.only_if, field.on_if):
         for other, values in conditions.items():
             yield f"{other} is {'given' if values == 'given' else ''}"
