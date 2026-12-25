@@ -606,7 +606,11 @@ def test_the_settings_of_a_mirror(agent: AgentSimulator) -> None:
 def test_reviewers(agent: AgentSimulator, gitea_instance: str) -> None:
     of_a_user = {"owner": ADMIN_USER, "repo": f"{ORG}-reviewers"}
     stranger = f"{ORG}-stranger"
-    new = {"title": "r", "head": "reviewed", "base": "main", "body": BRIEF}
+    teams = {"team_reviewers": ["Owners"]}
+
+    def new(repo: dict[str, str], head: str) -> dict[str, Any]:
+        agent.op(WRITE, "RepoCreateFile", **repo, filepath=head, content="x", new_branch=head)
+        return repo | {"title": "r", "head": head, "base": "main", "body": BRIEF}
 
     def pulls(repo: dict[str, str]) -> list[dict[str, Any]]:
         return agent.op(READ, "RepoListPullRequests", **repo, state="all", brief=False)
@@ -627,43 +631,27 @@ def test_reviewers(agent: AgentSimulator, gitea_instance: str) -> None:
         token = agent.op(ADMIN, "UserCreateToken", name=ORG, scopes=["write:repository", "write:issue"])
         cleanup.callback(agent.op, ADMIN, "UserDeleteAccessToken", token=ORG)
 
-        for repo in (of_a_user, REPO):
-            agent.op(WRITE, "RepoCreateFile", **repo, filepath="reviewed", content="x", new_branch="reviewed")
-            _refused(
-                agent, lambda repo=repo: len(pulls(repo)), "is the user of the token, who opens the pull request",
-                "RepoCreatePullRequest", **repo, **new, reviewers=[ADMIN_USER.upper()],
-            )
-        teams = {"team_reviewers": ["Owners"]}
+        # The author and a user who cannot read the repository: what the error and the description say is so.
+        for head, reviewer in (("own", ADMIN_USER), ("unseen", stranger)):
+            with pytest.raises(ToolError, match="(?s)API 500 POST .*Gitea may have opened the pull request"):
+                agent.op(WRITE, "RepoCreatePullRequest", **new(of_a_user, head), reviewers=[reviewer])
+            opened = {pull["head"]["ref"]: pull["number"] for pull in pulls(of_a_user)}
+            assert asked(of_a_user, opened[head]) == ([], [])
         _refused(
-            agent, lambda: len(pulls(of_a_user)), "belongs to a user, who has no teams",
-            "RepoCreatePullRequest", **of_a_user, **new, **teams,
+            agent, lambda: asked(of_a_user, opened["own"]), "belongs to a user, who has no teams",
+            "RepoCreatePullReviewRequests", **of_a_user, index=opened["own"], **teams,
         )
 
-        # A user who cannot read the repository is not known before; what the error says is so.
-        with pytest.raises(ToolError, match="(?s)API 500 POST .*Gitea may have opened the pull request"):
-            agent.op(WRITE, "RepoCreatePullRequest", **of_a_user, **new, reviewers=[stranger])
-        (opened,) = pulls(of_a_user)
-        assert asked(of_a_user, opened["number"]) == ([], [])
-        _refused(
-            agent, lambda: asked(of_a_user, opened["number"]), "belongs to a user, who has no teams",
-            "RepoCreatePullReviewRequests", **of_a_user, index=opened["number"], **teams,
-        )
-
-        for repo in (of_a_user, REPO):
-            agent.op(ADMIN, "RepoAddCollaborator", **repo, collaborator=stranger, permission="read")
-        pull = agent.op(WRITE, "RepoCreatePullRequest", **REPO, **new, reviewers=[stranger], **teams)
-        assert asked(REPO, pull["number"]) == ([stranger], ["Owners"])
-
-        # A token that may not read its user opens the pull request in two calls.
+        agent.op(ADMIN, "RepoAddCollaborator", **REPO, collaborator=stranger, permission="read")
+        # This token may not read its user, and needs no such scope.
         limited = Settings(gitea_url=gitea_instance, gitea_token=token["sha1"])
-        again = REPO | new | {"head": "again"}
-        agent.op(WRITE, "RepoCreateFile", **REPO, filepath="again", content="x", new_branch="again")
         with agent_session(GiteaClient(settings=limited)) as other:
-            with pytest.raises(ToolError, match="no scope read:user"):
-                other.op(WRITE, "RepoCreatePullRequest", **again, reviewers=[stranger])
-            index = other.op(WRITE, "RepoCreatePullRequest", **again)["number"]
-            other.op(WRITE, "RepoCreatePullReviewRequests", **REPO, index=index, reviewers=[stranger])
-        assert asked(REPO, index) == ([stranger], [])
+            pull = other.op(WRITE, "RepoCreatePullRequest", **new(REPO, "reviewed"), reviewers=[stranger], **teams)
+            _refused(
+                other, lambda: len(pulls(of_a_user)), "belongs to a user, who has no teams",
+                "RepoCreatePullRequest", **new(of_a_user, "teams"), **teams,
+            )
+        assert asked(REPO, pull["number"]) == ([stranger], ["Owners"])
 
 
 # -- Empty values that Gitea skips --

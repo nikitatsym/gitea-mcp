@@ -59,9 +59,6 @@ USER = "me"
 ATTACHED = "/attachments/a-uuid"
 """Where the file of an attachment is, outside the API."""
 
-WHO = "/api/v1/user"
-"""What tells the user of the token, outside the repository."""
-
 # What the server reads besides the request: before it, to refuse what Gitea would skip, the ends of
 # the paths under the repository; after it, the file of an attachment.
 LOOKUPS = {
@@ -73,7 +70,7 @@ LOOKUPS = {
     "IssueAddLabel": {"/labels"},
     "IssueListIssues": {"/labels", "/milestones"},
     "IssueReplaceLabels": {"/labels"},
-    "RepoCreatePullRequest": {"", "/labels", WHO},
+    "RepoCreatePullRequest": {"", "/labels"},
     "RepoCreatePullReviewRequests": {""},
     "RepoEdit": {"", "/branches/{default_branch}"},
     "RepoEditPullRequest": {"/labels", "/milestones/{milestone}"},
@@ -316,8 +313,8 @@ def test_no_two_inputs_can_change_places(operation: str) -> None:
 
 def _found(end: str, params: dict[str, Any]) -> Any:
     """Gitea's answer to a lookup, in which the values of the call exist."""
-    if end == WHO:
-        return {"login": USER, "email": f"{USER}@example.com"}
+    if end == "/api/v1/user":
+        return {"login": USER}
     if end.startswith("/milestones/"):
         return {"id": params["milestone"]}
     if end not in ("/labels", "/milestones"):
@@ -353,7 +350,7 @@ def _call(
             lookups.add(asked)
             return httpx2.Response(200, content=b"x", headers=as_file)
         repo = "" if operation in USER_OF_THE_TOKEN else "/".join(path.split("/")[:6])
-        assert asked.startswith(repo) or asked == WHO, f"GET {asked} instead of {method} {path}"
+        assert asked.startswith(repo), f"GET {asked} instead of {method} {path}"
         lookups.add(asked.removeprefix(repo))
         found = _found(asked.removeprefix(repo), params)
         return httpx2.Response(200, json=found, headers={"X-Total-Count": str(len(found))})
@@ -385,7 +382,7 @@ def test_values_reach_their_places(operation: str, mode: Mode) -> None:
     names = {name: quote(str(value), safe="") for name, value in case.params.items() if isinstance(value, str | int)}
     asked = {end.format_map(defaultdict(str, names)) for end in LOOKUPS.get(operation, ())}
     if operation in USER_OF_THE_TOKEN:
-        assert lookups == (set() if "username" in case.params else {WHO})
+        assert lookups == (set() if "username" in case.params else {"/api/v1/user"})
     else:
         assert lookups == asked if mode == "full" else lookups <= asked
     query = {name: request.url.params.get_list(name) for name in request.url.params}

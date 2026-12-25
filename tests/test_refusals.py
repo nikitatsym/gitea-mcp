@@ -404,7 +404,6 @@ class Gitea:
             f"{base}/milestones/4": MILESTONE,
             # The name of another milestone is this number.
             f"{base}/milestones/7": {"id": 4, "title": "7"},
-            "/api/v1/user": {"login": "Me", "email": "me@example.com"},
         } | found
         self.requests: list[httpx2.Request] = []
 
@@ -514,35 +513,21 @@ OF_A_USER = {"/api/v1/repos/me/proj": {"owner": {"type": "User"}}}
 @pytest.mark.parametrize(
     ("operation", "found", "reviewers", "why"),
     [
-        ("RepoCreatePullRequest", {}, {"reviewers": ["you", "ME"]}, "reviewers: ME is the user of the token, "),
-        ("RepoCreatePullRequest", {}, {"reviewers": ["me@example.com"]}, "reviewers: me@example.com is the user "),
+        # No lookup of the user of the token: it would need the scope read:user.
         ("RepoCreatePullRequest", {}, {"reviewers": ["you"], "team_reviewers": ["team"]}, None),
         ("RepoCreatePullRequest", OF_A_USER, {"reviewers": ["you"], "team_reviewers": []}, None),
         ("RepoCreatePullRequest", OF_A_USER, {"team_reviewers": ["team"]}, "team_reviewers: me/proj belongs to a user, "),
         ("RepoCreatePullReviewRequests", OF_A_USER, {"team_reviewers": ["team"]}, "team_reviewers: me/proj belongs to a user, "),
-        # Gitea itself refuses the author here, and it may be somebody else than the user of the token.
         ("RepoCreatePullReviewRequests", {}, {"reviewers": ["me"], "team_reviewers": ["team"]}, None),
     ],
 )
-def test_a_reviewer_who_cannot_be_one_is_refused(operation, found, reviewers, why) -> None:
+def test_teams_review_only_in_a_repository_of_an_organization(operation, found, reviewers, why) -> None:
     gitea = Gitea(**found)
 
     error = gitea.call(WRITE, operation, **REPO, **LABELLED.get(operation, {"index": 1}), **reviewers)
 
     assert error is None if why is None else error.startswith(why)
     assert [json.loads(r.content).items() >= reviewers.items() for r in gitea.requests] == [True] * (why is None)
-
-
-def test_a_token_that_does_not_tell_its_user_gets_another_way_to_the_reviewers() -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        assert request.method == "GET"
-        return httpx2.Response(403, json={"message": "token does not have at least one of required scope(s)"})
-
-    with agent_session(mock_client(handler)) as agent, pytest.raises(ToolError) as refusal:
-        agent.op(WRITE, "RepoCreatePullRequest", **REPO, **LABELLED["RepoCreatePullRequest"], reviewers=["you"])
-
-    assert "no scope read:user" in str(refusal.value)
-    assert "add them with RepoCreatePullReviewRequests" in str(refusal.value)
 
 
 @pytest.mark.parametrize(

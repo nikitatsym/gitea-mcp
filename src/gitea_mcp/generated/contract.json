@@ -3091,7 +3091,7 @@
     {"name": "due_date", "type": "datetime", "doc": "Gitea keeps the time of day too; a later edit takes only the date. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."},
     {"name": "milestone", "type": "int", "doc": "The milestone ID to assign to the pull request."},
-    {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames. Not the user of the token, who opens the pull request and cannot review it."},
+    {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames. The user of the token, who opens the pull request, cannot review it: Gitea opens it and then answers with an error."},
     {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Names of teams of the organization that owns the repository. Refused in a repository of a user, which has no teams."}
    ]
   },

@@ -15,7 +15,6 @@ from .config import allow_public
 from .core import get_client, server
 from .logs import asked_lines, compile_filter, unpack
 from .lookups import (
-    author_is_no_reviewer,
     filters_exist,
     fork_is_private,
     label_ids,
@@ -181,12 +180,6 @@ def labels_exist(values: Values) -> None:
 def the_milestone_exists(values: Values) -> None:
     if milestone := values.get("milestone"):
         milestone_exists(values["owner"], values["repo"], milestone)
-
-
-@before("RepoCreatePullRequest")
-def somebody_else_reviews(values: Values) -> None:
-    if reviewers := values.get("reviewers"):
-        author_is_no_reviewer(reviewers)
 
 
 @before("RepoCreatePullRequest", "RepoCreatePullReviewRequests")

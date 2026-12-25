@@ -110,26 +110,6 @@ def teams_exist(owner: str, repo: str) -> None:
         )
 
 
-def author_is_no_reviewer(reviewers: list[str]) -> None:
-    """Refuse the user of the token as a reviewer: Gitea opens the pull request first and then fails."""
-    try:
-        user = get_client().get("/user")
-    except APIError as exc:
-        if exc.status != 403:
-            raise
-        raise ToolError(
-            "reviewers: the token has no scope read:user, so the server cannot tell whether one of them is its "
-            "user, who cannot review. Nothing was changed. Open the pull request without reviewers, then add "
-            "them with RepoCreatePullReviewRequests"
-        ) from exc
-    names = {user["login"].casefold(), user["email"].casefold()}
-    if own := [name for name in reviewers if name.casefold() in names]:
-        raise ToolError(
-            f"reviewers: {', '.join(own)} is the user of the token, who opens the pull request and cannot "
-            "review it. Nothing was changed"
-        )
-
-
 def fork_is_private(owner: str, repo: str) -> None:
     """Refuse a fork that others could see: Gitea makes it as private as its source."""
     found = get_client().get(_repo_path(owner, repo))

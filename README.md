@@ -126,7 +126,6 @@ reads before the request:
 |---|---|---|
 | `IssueAddLabel`, `IssueReplaceLabels`, `IssueCreateIssue`, `RepoCreatePullRequest`, `RepoEditPullRequest` | `labels` | the repository and its organization have no such label, or two of them exclude each other |
 | `IssueCreateIssue`, `IssueEditIssue`, `RepoEditPullRequest` | `milestone` | the repository has no such milestone |
-| `RepoCreatePullRequest` | `reviewers` | the user of the token is among them, or the token may not tell its user: that takes the scope `read:user` |
 | `RepoCreatePullRequest`, `RepoCreatePullReviewRequests` | `team_reviewers` | the repository belongs to a user, who has no teams |
 | `CreateFork` | `owner`, `repo` | the repository is public, unless the server runs with `--allow-public` |
 | `IssueListIssues` | `labels`, `milestones` | the repository has no such label or milestone |
