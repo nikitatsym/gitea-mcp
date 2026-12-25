@@ -19,12 +19,12 @@
 #   needed_if { other = [values] }: refuse a call without the input if `other` has one of the values;
 #             "given" instead of the list stands for any value
 #   only_if   { other = [values] }: refuse the input unless `other` has one of the values
+#   on_if     the same for true and for a list with items; beside it only_if is about false and []
 #   not_with  other inputs that Gitea does not combine with this one
 #   unless_public { is = value }: without --allow-public refuse another value, and with
 #             `required = true` an omission too
 #   schema    the body of an operation whose handler reads one that the spec does not declare
 #   query     the JSON type of a query input that the handler reads and the spec does not declare
-#   json      the definition of the JSON object that a query input carries as text; callers get its fields
 #   doc       the description; the generator adds what `keys`, `empty` and the rules say, the server
 #             what `unless_public` does
 #   reason    what the handler does; needed for everything but `doc`
@@ -94,13 +94,41 @@ doc = "A branch, or a full ref such as refs/tags/v1.0; a bare tag name or a comm
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
 
 [CreateBranchProtectionOption.bypass_allowlist_teams]
+on_if = { enable_bypass_allowlist = [true] }
+reason = "Without enable_bypass_allowlist the handler drops the names (routers/api/v1/repo/branch.go)."
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.bypass_allowlist_usernames]
+on_if = { enable_bypass_allowlist = [true] }
+reason = "Without enable_bypass_allowlist the handler drops the names (routers/api/v1/repo/branch.go)."
+
+[CreateBranchProtectionOption.enable_force_push]
+on_if = { enable_push = [true] }
+reason = "Without enable_push the handler saves false (routers/api/v1/repo/branch.go)."
+
+[CreateBranchProtectionOption.enable_force_push_allowlist]
+on_if = { enable_force_push = [true] }
+reason = "Without enable_force_push the handler saves false (routers/api/v1/repo/branch.go)."
+doc = "Whether only those on the force push allowlist may force-push."
+
+[CreateBranchProtectionOption.enable_push_whitelist]
+on_if = { enable_push = [true] }
+reason = "Without enable_push the handler saves false (routers/api/v1/repo/branch.go)."
+doc = "Whether only those on the push whitelist may push."
+
+[CreateBranchProtectionOption.force_push_allowlist_deploy_keys]
+on_if = { enable_force_push_allowlist = [true] }
+reason = "Without enable_force_push_allowlist the handler saves false (routers/api/v1/repo/branch.go)."
 
 [CreateBranchProtectionOption.force_push_allowlist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
 
 [CreateBranchProtectionOption.merge_whitelist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[CreateBranchProtectionOption.push_whitelist_deploy_keys]
+on_if = { enable_push_whitelist = [true] }
+reason = "Without enable_push_whitelist the handler saves false (routers/api/v1/repo/branch.go)."
 
 [CreateBranchProtectionOption.push_whitelist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
@@ -311,13 +339,50 @@ reason = "The handler ignores an empty one (routers/api/v1/repo/issue_attachment
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
 
 [EditBranchProtectionOption.bypass_allowlist_teams]
+on_if = { enable_bypass_allowlist = [true] }
+reason = "If the rule has enable_bypass_allowlist off, the handler drops the names (routers/api/v1/repo/branch.go)."
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.bypass_allowlist_usernames]
+on_if = { enable_bypass_allowlist = [true] }
+reason = "If the rule has enable_bypass_allowlist off, the handler drops the names (routers/api/v1/repo/branch.go)."
+
+[EditBranchProtectionOption.enable_bypass_allowlist]
+doc = "false also removes the names of users and teams from the bypass allowlist, and a later true does not bring them back."
+
+[EditBranchProtectionOption.enable_force_push]
+doc = "false also turns off enable_force_push_allowlist and force_push_allowlist_deploy_keys, and a later true does not turn them on again: pass them along."
+
+[EditBranchProtectionOption.enable_force_push_allowlist]
+only_if = { enable_force_push = "given" }
+on_if = { enable_force_push = [true] }
+reason = "Without enable_force_push the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
+doc = "Whether only those on the force push allowlist may force-push."
+
+[EditBranchProtectionOption.enable_push]
+doc = "false also turns off enable_push_whitelist and push_whitelist_deploy_keys, and a later true does not turn them on again: pass them along."
+
+[EditBranchProtectionOption.enable_push_whitelist]
+only_if = { enable_push = "given" }
+on_if = { enable_push = [true] }
+reason = "Without enable_push the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
+doc = "Whether only those on the push whitelist may push."
+
+[EditBranchProtectionOption.force_push_allowlist_deploy_keys]
+only_if = { enable_force_push_allowlist = "given" }
+on_if = { enable_force_push_allowlist = [true] }
+reason = "Without enable_force_push_allowlist the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
 
 [EditBranchProtectionOption.force_push_allowlist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
 
 [EditBranchProtectionOption.merge_whitelist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
+
+[EditBranchProtectionOption.push_whitelist_deploy_keys]
+only_if = { enable_push_whitelist = "given" }
+on_if = { enable_push_whitelist = [true] }
+reason = "Without enable_push_whitelist the handler ignores it, and with false it saves false (routers/api/v1/repo/branch.go)."
 
 [EditBranchProtectionOption.push_whitelist_teams]
 doc = "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."
@@ -360,7 +425,7 @@ doc = "Usernames of all assignees that the issue shall have; [] removes them."
 doc = "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
 
 [EditIssueOption.content_version]
-doc = "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and changes nothing."
+doc = "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and keeps that text."
 
 [EditIssueOption.due_date]
 not_with = ["unset_due_date"]
@@ -555,7 +620,7 @@ reason = "Omitted, the handler makes a public repository (routers/api/v1/repo/re
 doc = "SHA of the tag object, the id of an annotated tag in RepoListTags; not a commit SHA."
 
 [GetBlob.sha]
-doc = "SHA of the blob, from RepoGetContents or GetTree; not of a commit."
+doc = "SHA of the blob, from RepoGetContents, GetTree or RepoListGitRefs; not of a commit."
 
 [GetWorkflowRun.run]
 doc = "The id of the run from GetWorkflowRuns, not its run_number."
@@ -1075,18 +1140,14 @@ required = false
 reason = "Gitea also serves contents-ext without a path, for the root (routers/api/v1/api.go)."
 doc = "Path of a directory, file, symlink or submodule. Omit it for the root."
 
-[repoGetFileContents.body]
-json = "GetFilesOptions"
-reason = "The handler reads the body of repoGetFileContentsPost from it (routers/api/v1/repo/file.go)."
+[repoGetContentsExt.includes]
+doc = "What to add to the metadata, comma separated: lfs_metadata for lfs_oid and lfs_size, commit_metadata for the SHA and the dates of the last commit, commit_message for its message."
 
 [repoGetGitHook.id]
 doc = "The name of the hook: pre-receive, update or post-receive."
 
 [repoGetPushMirrorByRemoteName.name]
 doc = "The remote_name from RepoListPushMirrors, not the URL."
-
-[repoGetRawFile.filepath]
-doc = "Path of the file in the repository."
 
 [repoGetRawFileOrLFS.filepath]
 doc = "Path of the file in the repository."

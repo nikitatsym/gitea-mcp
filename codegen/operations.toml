@@ -8,12 +8,13 @@
 #             segment, which a caller then omits
 #   renamed   why the only operation of the endpoint is not named after it
 #   doc       the description, where the spec's one does not fit
-#   closed    inputs a caller does not get, with the reason: the refusal of such an input shows it
+#   closed    inputs a caller does not get, with the reason: the refusal of such an input shows it;
+#             a reason instead of inputs closes the endpoint: the row has nothing else and makes no operation
 #   amend     amendments for this operation only, in the terms of amendments.toml
 #   fixed     inputs the server always sends, as JSON
 #   extra     inputs the server handles itself, for a hook in hooks.py
-#   response  "text" for a file that the spec declares as bytes; "file" to stream the answer to a file
-#             for the caller, whatever the spec declares; "bytes" to give it to a hook as it is
+#   response  "file" to stream the answer to a file for the caller, whatever the spec declares; "bytes"
+#             to give it to a hook as it is
 #   max_bytes refuse an answer in bytes that is larger, before it is read whole
 #   too_large what a caller should do then
 #   page_size return one page of this size by default, for a list too long to return whole
@@ -263,6 +264,10 @@ doc = "Lists all artifacts for a repository run.\n\nOnly artifacts of upload-art
 
 [GetBlob]
 group = "gitea_read"
+doc = """Get a blob as a file, by its SHA alone: also one that has no path, such as a blob that a tag points to.
+
+For an LFS file it is the pointer. Gitea gives out at most 10 MiB by default; RepoGetRawFileOrLFS gets a
+file of any size by its path."""
 
 [GetCurrentToken]
 group = "gitea_read"
@@ -1183,6 +1188,10 @@ group = "gitea_write"
 
 [RepoEditBranchProtection]
 group = "gitea_admin_write"
+doc = """Edit a branch protection of a repository.
+
+What is omitted stays as it is, but turning off enable_push, enable_force_push or enable_bypass_allowlist
+also drops what depends on it."""
 
 [RepoEditGitHook]
 group = "gitea_admin_write"
@@ -1283,10 +1292,15 @@ doc = "Get the merged pull request of the commit.\n\nA 404 error if the commit d
 
 [RepoGetContents]
 group = "gitea_read"
-doc = "Get the metadata and the base64 content of a file, or the target of a symlink or a submodule."
+doc = """Get the metadata of a file, or the target of a symlink or a submodule.
+
+A change of the file needs its `sha`. RepoGetRawFileOrLFS gets the content."""
 
 [RepoGetContentsExt]
 group = "gitea_read"
+doc = """Get the metadata of a file, a symlink or a submodule in `file_contents`, or of the entries of a directory in `dir_contents`.
+
+RepoGetRawFileOrLFS gets the content of a file."""
 
 [RepoGetContentsList]
 group = "gitea_read"
@@ -1301,21 +1315,10 @@ doc = "List a directory of a repository other than the root."
 group = "gitea_read"
 
 [RepoGetFileContents]
-group = "gitea_read"
-doc = """Get the metadata and contents of requested files, with a token that may only read.
-
-RepoGetFileContentsPost does the same with a longer list: here the names go into the URL, and Gitea wants
-a token that may write for the other. The answer is the same: {items, next}, where `next` is the params
-to get the files that did not fit."""
+closed = "Files of any size would go through the context of the agent and the memory of the server; RepoGetRawFileOrLFS gives each as a file."
 
 [RepoGetFileContentsPost]
-group = "gitea_read"
-doc = """Get the metadata and contents of requested files.
-
-Answers {items, next}. The items are in the order of files, with null for a file that could not
-be read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.
-A file too large for the answer has size > 0 and null for encoding and content; get it with
-RepoGetRawFileOrLFS."""
+closed = "Files of any size would go through the context of the agent and the memory of the server; RepoGetRawFileOrLFS gives each as a file."
 
 [RepoGetGitHook]
 group = "gitea_read"
@@ -1374,9 +1377,7 @@ group = "gitea_read"
 group = "gitea_read"
 
 [RepoGetRawFile]
-group = "gitea_read"
-doc = "Get a text file from a repository, as text.\n\nRepoGetRawFileOrLFS gets any file."
-response = "text"
+closed = "A file of any size would go through the context of the agent and the memory of the server; RepoGetRawFileOrLFS gives it as a file."
 
 [RepoGetRawFileOrLFS]
 group = "gitea_read"

@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from typing import Any
 
 import pytest
-from conftest import ADMIN_USER, AgentSimulator
+from conftest import ADMIN_USER, AgentSimulator, file_text
 from mcp_plinth import ToolError
 
 pytestmark = pytest.mark.integration
@@ -51,9 +51,7 @@ def _changed(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
 def test_files(agent: AgentSimulator) -> None:
     def files() -> dict[str, str]:
         listed = agent.op(READ, "RepoGetDirContents", **REPO, filepath="dir")
-        found = {
-            item["path"]: agent.text(READ, "RepoGetRawFile", **REPO, filepath=item["path"]) for item in listed
-        }
+        found = {item["path"]: file_text(agent, **REPO, filepath=item["path"]) for item in listed}
         return found | {"commit": agent.op(READ, "RepoGetBranch", **REPO, branch="main")["commit"]["id"]}
 
     def sha(path: str) -> str:
@@ -231,6 +229,68 @@ def test_a_team(agent: AgentSimulator) -> None:
     changed = dict.fromkeys(every, "none") | units | {"repo.code": "write"}
     agent.op(ADMIN, "OrgEditTeam", **team, units_map=changed)
     assert state()["units_map"] == changed
+
+
+# -- Who may push to a branch --
+
+
+def test_a_branch_protection(agent: AgentSimulator) -> None:
+    """The flags count: Gitea saves the names of a restriction that is off, too."""
+    rule = REPO | {"name": "guarded"}
+    names = {"push_whitelist_usernames": [ADMIN_USER]}
+
+    def rules() -> list[dict[str, Any]]:
+        return agent.op(READ, "RepoListBranchProtection", **REPO)
+
+    def state() -> dict[str, Any]:
+        return agent.op(READ, "RepoGetBranchProtection", **rule)
+
+    def edit(**flags: Any) -> dict[str, Any]:
+        before = state()
+        agent.op(ADMIN, "RepoEditBranchProtection", **rule, **flags)
+        return _changed(before, state())
+
+    for bad, why in [
+        ({"enable_push_whitelist": True} | names, "enable_push_whitelist is taken only if enable_push is true"),
+        ({"enable_force_push": True}, "enable_force_push is taken only if enable_push is true"),
+        ({"enable_push": True, "enable_force_push_allowlist": True}, "allowlist is taken only if enable_force_push is true"),
+        ({"enable_push": True, "push_whitelist_deploy_keys": True}, "deploy_keys is taken only if enable_push_whitelist is true"),
+        ({"bypass_allowlist_usernames": [ADMIN_USER]}, "usernames is taken only if enable_bypass_allowlist is true"),
+    ]:
+        _refused(agent, rules, why, "RepoCreateBranchProtection", ADMIN, **REPO, rule_name="guarded", **bad)
+    agent.op(ADMIN, "RepoCreateBranchProtection", **REPO, rule_name="guarded", enable_push=True, enable_force_push=False)
+
+    for flag, names_of, keys in [
+        ("enable_push", "push_whitelist", "push_whitelist_deploy_keys"),
+        ("enable_force_push", "force_push_allowlist", "force_push_allowlist_deploy_keys"),
+    ]:
+        restriction, users = f"enable_{names_of}", f"{names_of}_usernames"
+        edit(**{flag: True})
+        for bad, why in [
+            ({restriction: True, users: [ADMIN_USER]}, f"{restriction} is taken only if {flag} is true in the same call"),
+            ({restriction: True, flag: False}, f"{restriction} is taken only if {flag} is true in the same call"),
+            ({keys: True, flag: True}, f"{keys} is taken only if {restriction} is true in the same call"),
+        ]:
+            _refused(agent, state, why, "RepoEditBranchProtection", ADMIN, **rule, **bad)
+        assert edit(**{flag: True, restriction: True, users: [ADMIN_USER]}) == {restriction: True, users: [ADMIN_USER]}
+        for bad, why in [
+            ({restriction: False}, f"{restriction} is taken only if {flag} is given"),
+            ({keys: False, flag: True}, f"{keys} is taken only if {restriction} is given"),
+        ]:
+            _refused(agent, state, why, "RepoEditBranchProtection", ADMIN, **rule, **bad)
+        assert edit(**{flag: True, restriction: True, keys: True}) == {keys: True}
+        assert edit(**{flag: True, restriction: False}) == {restriction: False, keys: False}
+        # As the description says: the restriction goes with its flag and does not come back.
+        edit(**{flag: True, restriction: True})
+        assert edit(**{flag: False}) == {flag: False, restriction: False}
+        assert edit(**{flag: True}) == {flag: True}
+        assert edit(**{flag: False, restriction: False}) == {flag: False}
+
+    bypass = {"bypass_allowlist_usernames": [ADMIN_USER]}
+    _refused(agent, state, "is taken only if enable_bypass_allowlist is true", "RepoEditBranchProtection", ADMIN, **rule, **bypass)
+    assert edit(enable_bypass_allowlist=True, **bypass) == {"enable_bypass_allowlist": True} | bypass
+    assert edit(enable_bypass_allowlist=False) == {"enable_bypass_allowlist": False, "bypass_allowlist_usernames": []}
+    assert edit(enable_bypass_allowlist=True) == {"enable_bypass_allowlist": True}
 
 
 # -- Labels and filters --

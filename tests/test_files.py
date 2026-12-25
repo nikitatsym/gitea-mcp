@@ -15,6 +15,7 @@ import httpx2
 import pytest
 from conftest import Crash, agent_session, mock_client
 from mcp_plinth import ToolError
+from spec import TABLE, answer_schema, endpoint_of, resolve
 
 READ, WRITE = "gitea_read", "gitea_write"
 REPO = {"owner": "me", "repo": "proj"}
@@ -158,6 +159,71 @@ def test_gitea_has_time_to_store_a_file(operation: str, tmp_path: Path) -> None:
         sent = agent.op(WRITE, operation, **REPO, **UPLOADS[operation], attachment={"file": path.as_uri()})
 
     assert sent == {}
+
+
+ENTRY = {
+    "name": "a", "path": "a", "type": "file", "size": 6, "sha": "1", "encoding": "base64", "content": "c2VjcmV0",
+    "target": "b", "submodule_git_url": "https://x.test/s.git", "lfs_oid": "2", "lfs_size": 7,
+}
+CHANGE = {"files": [{"operation": "create", "path": "a", "content": "x"}]}
+OF_ENTRIES = {
+    "RepoApplyDiffPatch": {"content": "x"},
+    "RepoChangeAndDeleteFiles": CHANGE,
+    "RepoChangeFiles": CHANGE,
+    "RepoCreateFile": {"filepath": "a", "content": "x"},
+    "RepoForcePushFiles": CHANGE | {"branch": "main", "new_branch": "old"},
+    "RepoGetContents": {"filepath": "a"},
+    "RepoGetContentsExt": {"includes": "lfs_metadata"},
+    "RepoGetContentsList": {},
+    "RepoGetDirContents": {"filepath": "a"},
+    "RepoUpdateFile": {"filepath": "a", "content": "x", "sha": "1"},
+}
+
+
+def _with_entries(schema: dict[str, Any], entry: dict[str, Any], seen: set[str]) -> Any:
+    """An answer of this form that has `entry` wherever the spec puts an entry of a repository, or None."""
+    name, target = resolve(schema)
+    if name == "ContentsResponse":
+        return entry
+    if name in seen:
+        return None
+    seen |= {name} - {""}
+    if target.get("type") == "array":
+        item = _with_entries(target["items"], entry, seen)
+        # Gitea answers null for a file that the commit has deleted.
+        return item and [item, None]
+    fields = {key: _with_entries(field, entry, seen) for key, field in target.get("properties", {}).items()}
+    return {key: value for key, value in fields.items() if value} or None
+
+
+@pytest.mark.parametrize(
+    "operation", [name for name in TABLE if _with_entries(answer_schema(endpoint_of(name)), ENTRY, set())]
+)
+def test_an_answer_tells_of_a_file_without_its_content(operation: str) -> None:
+    """In every place where the spec has one, so that a new endpoint cannot bring the content back."""
+
+    def answer(entry: dict[str, Any]) -> Any:
+        found = _with_entries(answer_schema(endpoint_of(operation)), entry, set())
+        # The spec declares one entry, but Gitea answers for a directory with a list.
+        return [found] if operation == "RepoGetDirContents" else found
+
+    with agent_session(mock_client(lambda request: httpx2.Response(200, json=answer(ENTRY)))) as agent:
+        told = agent.op(TABLE[operation]["group"], operation, **REPO, **OF_ENTRIES[operation])
+
+    assert told == answer({key: ENTRY[key] for key in ENTRY.keys() - {"content", "encoding"}})
+
+
+def test_a_blob_is_a_file_unless_gitea_keeps_it_back() -> None:
+    encoded = base64.b64encode(CONTENT).decode()
+    answers = iter([{"sha": "1f", "size": len(CONTENT), "content": encoded}, {"sha": "2f", "size": 11 * MIB, "content": None}])
+
+    with agent_session(mock_client(lambda request: httpx2.Response(200, json=next(answers)))) as agent:
+        told = agent.op(READ, "GetBlob", **REPO, sha="1f")
+        with pytest.raises(ToolError, match=f"^the blob has {11 * MIB} bytes, more than .*RepoGetRawFileOrLFS gets"):
+            agent.op(READ, "GetBlob", **REPO, sha="2f")
+
+    assert (told.keys(), told["name"]) == ({"file", "name", "bytes", "sha256"}, "1f")
+    assert Path.from_uri(told["file"]).read_bytes() == CONTENT
 
 
 @pytest.mark.parametrize(

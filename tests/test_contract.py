@@ -1,4 +1,4 @@
-"""Completeness: every input of Gitea's spec is offered to agents or closed for a written reason.
+"""Completeness: every endpoint and input of Gitea's spec is offered to agents or closed for a written reason.
 
 It compares the spec with what an MCP session answers to `schema`, not with the generated files.
 """
@@ -17,6 +17,7 @@ from mcp_plinth import ROOT
 from mcp_plinth.files import file_schema
 from mcp_plinth.operation import shown_schema
 from spec import (
+    CLOSED,
     ENDPOINTS,
     SPEC,
     TABLE,
@@ -77,7 +78,7 @@ def _to_tell(field: Input) -> Iterator[str]:
     yield from field.schema.get("propertyNames", {}).get("enum", ())
     yield from field.not_with
     yield f"Default: {field.filled}" if field.filled else ""
-    for conditions in (field.needed_if, field.only_if):
+    for conditions in (field.needed_if, field.only_if, field.on_if):
         for other, values in conditions.items():
             yield f"{other} is {'given' if values == 'given' else ''}"
             yield from () if values == "given" else (str(value).lower() for value in values)
@@ -162,10 +163,13 @@ def test_names_differ_by_more_than_their_case() -> None:
     assert [name for name, count in names.items() if count > 1] == []
 
 
-def test_every_endpoint_has_an_operation_and_only_the_waits_have_no_endpoint() -> None:
+def test_every_endpoint_has_an_operation_or_is_closed_and_only_the_waits_have_no_endpoint() -> None:
     served = {endpoint.id for operation in TABLE for endpoint in endpoints_of(operation)}
+    closed = {endpoint_of(name).id for name in CLOSED}
 
-    assert served == ENDPOINTS.keys()
+    assert served | closed == ENDPOINTS.keys()
+    assert served & closed == set()
+    assert all(CLOSED.values())
     assert {operation.name for operation in server.operations} == TABLE.keys() | {"WorkflowRunsWait"}
 
 

@@ -19,7 +19,10 @@ import httpx2
 CODEGEN = Path(__file__).resolve().parent.parent / "codegen"
 
 SPEC: dict[str, Any] = json.loads((CODEGEN / "swagger.v1.json").read_text("utf-8"))
-TABLE: dict[str, Any] = tomllib.loads((CODEGEN / "operations.toml").read_text("utf-8"))
+_ROWS: dict[str, Any] = tomllib.loads((CODEGEN / "operations.toml").read_text("utf-8"))
+CLOSED: dict[str, str] = {name: row["closed"] for name, row in _ROWS.items() if isinstance(row.get("closed"), str)}
+"""Why an endpoint has no operation, by the name that it would have."""
+TABLE: dict[str, Any] = {name: row for name, row in _ROWS.items() if name not in CLOSED}
 AMENDMENTS: dict[str, Any] = tomllib.loads((CODEGEN / "amendments.toml").read_text("utf-8"))
 
 # Names of inputs that are words of the Thrift grammar.
@@ -55,13 +58,13 @@ class Input:
     unless_public: dict[str, Any]
     needed_if: dict[str, Any]
     only_if: dict[str, Any]
+    on_if: dict[str, Any]
+    """The conditions for true and for a list with items; `only_if` is then about false and []."""
     not_with: frozenset[str]
     default: Any
     """What the server sends if the caller omits it, or None for nothing."""
     filled: str
     """The same in words, for a value that the server has to find out."""
-    carrier: str = ""
-    """The query input that carries it, as a field of a JSON object."""
 
 
 class UnknownForm(Exception):
@@ -156,7 +159,8 @@ ENDPOINTS = endpoints(SPEC)
 
 
 def endpoint_of(operation: str) -> Endpoint:
-    if named := TABLE[operation].get("endpoint"):
+    """Also that of a closed one."""
+    if named := _ROWS[operation].get("endpoint"):
         return ENDPOINTS[named]
     return next(e for e in ENDPOINTS.values() if e.id[0].upper() + e.id[1:] == operation)
 
@@ -214,6 +218,7 @@ def _input(
         unless_public=amended.get("unless_public", {}),
         needed_if=amended.get("needed_if", {}),
         only_if=amended.get("only_if", {}),
+        on_if=amended.get("on_if", {}),
         not_with=frozenset(amended.get("not_with", ())),
         default=amended.get("default"),
         filled=amended.get("filled", ""),
@@ -259,10 +264,6 @@ def inputs_of(endpoint: Endpoint, own: dict[str, Any] | None = None) -> Iterator
     parameters = _parameters(endpoint)
     outside = {p["name"] for p in parameters if p["in"] != "body"}
     for parameter in parameters:
-        if definition := changes[0].get(parameter["name"], {}).get("json"):
-            for field in fields_of({"$ref": f"#/definitions/{definition}"}, "query"):
-                yield replace(field, carrier=parameter["name"])
-            continue
         if parameter["in"] != "body" or has_text_body(endpoint):
             required = parameter.get("required", False)
             schema = parameter.get("schema", parameter)
@@ -279,13 +280,17 @@ def open_inputs(operation: str) -> list[Input]:
     return [i for i in inputs_of(endpoint_of(operation), row.get("amend")) if i.wire not in decided]
 
 
-def _answer(endpoint: Endpoint) -> dict[str, Any]:
-    """The schema of the successful answer, or {} if there is none."""
+def answer_schema(endpoint: Endpoint) -> dict[str, Any]:
+    """The schema of the successful answer as the spec has it, or {} if there is none."""
     codes = [code for code in endpoint.raw["responses"] if code.startswith("2")]
     response = endpoint.raw["responses"][min(codes)] if codes else {}
     if "$ref" in response:
         response = SPEC["responses"][response["$ref"].rsplit("/", 1)[1]]
-    return resolve(response.get("schema", {}))[1]
+    return response.get("schema", {})
+
+
+def _answer(endpoint: Endpoint) -> dict[str, Any]:
+    return resolve(answer_schema(endpoint))[1]
 
 
 def page_defaults(operation: str) -> dict[str, int]:
@@ -347,7 +352,7 @@ def undeclared(request: httpx2.Request) -> list[str]:
     if endpoint is None:
         return [f"{where}: no such endpoint"]
     inputs = list(inputs_of(endpoint))
-    query = {i.carrier or i.wire: i.required or bool(i.carrier) for i in inputs if i.place == "query"}
+    query = {i.wire: i.required for i in inputs if i.place == "query"}
     problems = [f"{where}: no query input {name}" for name in request.url.params.keys() - query.keys()]
     needed = {name for name, required in query.items() if required}
     problems += [f"{where}: needs {name}" for name in needed - request.url.params.keys()]

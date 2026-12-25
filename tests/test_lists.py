@@ -252,27 +252,6 @@ def test_an_empty_list_is_a_list(operation: str) -> None:
         assert agent.op("gitea_read", operation, **where) == []
 
 
-@pytest.mark.parametrize("operation", ["RepoGetFileContentsPost", "RepoGetFileContents"])
-def test_next_has_the_files_that_gitea_left_out(operation: str) -> None:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        assert request.url.params["ref"] == "dev"
-        names = json.loads(request.content or request.url.params["body"])["files"]
-        return httpx2.Response(200, json=[None if n == "f3" else {"path": n} for n in names[:30]])
-
-    names = [f"f{i}" for i in range(70)]
-    found: list[Any] = []
-    following: Any = REPO | {"files": names, "ref": "dev"}
-    with agent_session(mock_client(handler)) as agent:
-        for rest in (40, 10, 0):
-            answer = agent.op("gitea_read", operation, **following)
-            found += answer["items"]
-            following = answer.get("next")
-            assert len(following["files"] if following else []) == rest
-        assert agent.op("gitea_read", operation, **REPO, files=[], ref="dev") == {"items": []}
-
-    assert found == [None if n == "f3" else {"path": n} for n in names]
-
-
 def test_the_list_of_tokens_is_whole() -> None:
     gitea = Gitea("AdminSearchUsers", 70)
     credentials = set()

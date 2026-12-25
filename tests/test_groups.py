@@ -54,8 +54,8 @@ def test_access_and_the_instance_are_managed_in_one_group() -> None:
 
 def test_what_changes_nothing_is_in_a_group_that_reads() -> None:
     reading = TABLE.keys() - CHANGED_PATH.keys() - _in("root")
-    # These send a text or a list of files, too long for a query, and WorkflowRunsWait polls.
-    reading |= {"RenderMarkdown", "RenderMarkdownRaw", "RenderMarkup", "RepoGetFileContentsPost"}
+    # These send a text, too long for a query, and WorkflowRunsWait polls.
+    reading |= {"RenderMarkdown", "RenderMarkdownRaw", "RenderMarkup"}
 
     assert _in("gitea_read", "gitea_admin_read") == reading | {"WorkflowRunsWait"}
 

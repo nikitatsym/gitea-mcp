@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from conftest import ADMIN_USER, AgentSimulator
+from conftest import ADMIN_USER, AgentSimulator, file_text
 from mcp_plinth import ToolError
 
 pytestmark = pytest.mark.integration
@@ -44,7 +44,7 @@ def _blobs(agent: AgentSimulator, branch: str) -> dict[str, str]:
 
 def _texts(agent: AgentSimulator, branch: str) -> dict[str, str]:
     paths = _blobs(agent, branch).keys() - {"README.md"}
-    return {path: agent.text(READ, "RepoGetRawFile", **REPO, filepath=path, ref=branch) for path in paths}
+    return {path: file_text(agent, **REPO, filepath=path, ref=branch) for path in paths}
 
 
 def test_an_edit_and_a_deletion_in_one_commit(agent: AgentSimulator) -> None:

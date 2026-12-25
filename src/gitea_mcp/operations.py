@@ -12,7 +12,7 @@ from importlib.resources import files
 from types import GenericAlias
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from mcp_plinth import UNSET, Group, InputFile, Operation
+from mcp_plinth import UNSET, APIError, Group, InputFile, Operation
 from pydantic import (
     AfterValidator,
     AwareDatetime,
@@ -27,7 +27,7 @@ from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
 from .config import NOT_PUBLIC, allow_public
 from .core import get_client
-from .hooks import AFTER, BEFORE, LOGIN
+from .hooks import AFTER, AFTER_ERROR, BEFORE, LOGIN
 from .wire import Binding, Input, call
 from .wire import Field as WireField
 
@@ -43,7 +43,7 @@ _SCALARS: dict[str, Any] = {
 
 # How JSON Schema says that a value is not empty; 0 is the empty integer.
 _NOT_EMPTY = {"string": "minLength", "int": "minimum", "list": "minItems", "any": "minItems", "map": "minProperties"}
-_RULES = {"needed_if", "only_if", "not_with", "unless_public"}
+_RULES = {"needed_if", "only_if", "on_if", "not_with", "unless_public"}
 
 
 class _Object(BaseModel):
@@ -124,7 +124,10 @@ def _broken_rules(given: BaseModel, fields: Iterable[dict[str, Any]]) -> list[st
             if (needed := field.get("needed_if")) and not unmet(needed):
                 broken.append(f"{name} is needed")
             continue
-        if missing := unmet(field.get("only_if", {})):
+        if "on_if" in field and getattr(given, name):
+            if missing := unmet(field["on_if"]):
+                broken.append(f"{name} is taken only if {' and '.join(missing)} in the same call")
+        elif missing := unmet(field.get("only_if", {})):
             broken.append(f"{name} is taken only if {' and '.join(missing)}")
         if excluded := passed.intersection(field.get("not_with", ())):
             broken.append(f"pass either {name} or {' or '.join(sorted(excluded))}, not both")
@@ -219,7 +222,14 @@ def _run(name: str, binding: Binding, /, **values: Any) -> Any:
     for check in BEFORE.get(name, ()):
         check(values)
     login = LOGIN[name](values) if name in LOGIN else None
-    answer = call(get_client(), binding, values, login)
+    try:
+        answer = call(get_client(), binding, values, login)
+    except APIError as exc:
+        # Below 400 it is a redirect, and Gitea has done nothing.
+        if name not in AFTER_ERROR or exc.status < 400:
+            raise
+        told = f"{exc.body}\n{AFTER_ERROR[name]}"
+        raise APIError(exc.status, exc.method, exc.path, told) from exc
     result = answer.data
     for change in AFTER.get(name, ()):
         result = change(result, values)
@@ -254,7 +264,8 @@ def _binding(row: dict[str, Any], models: Mapping[str, tuple[WireField, ...]]) -
 def build(
     contract: dict[str, Any], bindings: dict[str, Any], groups: Mapping[str, Group]
 ) -> list[Operation]:
-    if lost := (BEFORE.keys() | AFTER.keys() | LOGIN.keys()) - contract["operations"].keys():
+    hooked = BEFORE.keys() | AFTER.keys() | AFTER_ERROR.keys() | LOGIN.keys()
+    if lost := hooked - contract["operations"].keys():
         raise RuntimeError(f"hooks of unknown operations: {sorted(lost)}")
     models = _Models(contract["models"])
     wire_models = {

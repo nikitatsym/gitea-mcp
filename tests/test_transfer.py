@@ -95,7 +95,7 @@ def _steering(fields: list[Input]) -> dict[str, Any]:
     allowed = Counter(
         (other, value)
         for field in fields
-        for other, values in field.only_if.items()
+        for other, values in (field.only_if | field.on_if).items()
         if values != "given"
         for value in values
     )
@@ -135,9 +135,15 @@ def _together(fields: list[Input], mode: Mode, chosen: dict[str, Any]) -> list[I
             for other, values in conditions.items()
         )
 
+    def let_in(field: Input) -> bool:
+        is_on = chosen.get(field.wire, True)
+        return met(field.on_if if field.on_if and is_on else field.only_if)
+
     needed = {field.wire for field in fields if field.needed_if and met(field.needed_if)}
     passed |= needed
-    passed -= {field.wire for field in fields if not met(field.only_if)}
+    # Without one input the next one may be out of place too.
+    while out := {field.wire for field in fields if field.wire in passed and not let_in(field)}:
+        passed -= out
     for field in fields:
         if field.wire in passed and field.not_with & passed:
             passed -= field.not_with if mode == "other" else {field.wire}
@@ -216,8 +222,6 @@ class Case:
     params: dict[str, Any] = dataclasses.field(default_factory=dict)
     query: dict[str, list[str]] = dataclasses.field(default_factory=dict)
     body: dict[str, Any] = dataclasses.field(default_factory=dict)
-    texts: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
-    """The objects that query inputs carry as JSON."""
     sent: dict[str, Any] = dataclasses.field(default_factory=dict)
     """What is sent for each input, by the name that the caller knows."""
 
@@ -229,15 +233,11 @@ def _case(operation: str, mode: Mode) -> Case:
         case.params[field.name], case.sent[field.name] = given, sent
         if field.place == "path":
             case.path = case.path.replace(f"{{{field.wire}}}", quote(str(sent), safe=""))
-        elif field.carrier:
-            case.texts.setdefault(field.carrier, {})[field.wire] = sent
         elif field.place == "query":
             case.query[field.wire] = [_text(item) for item in (sent if isinstance(sent, list) else [sent])]
         else:
             case.body[field.wire] = sent
     for field in open_inputs(operation):
-        if field.carrier:
-            case.texts.setdefault(field.carrier, {})
         if field.name in case.params:
             continue
         if field.filled:
@@ -333,6 +333,7 @@ def _call(
     link = f"https://root-url.example.com{ATTACHED}"
     answer = list_answer(operation, [], truncated=False, browser_download_url=link)
     answer = [] if operation == "RepoGetDirContents" else answer
+    answer = {"sha": "1", "size": 0, "content": ""} if operation == "GetBlob" else answer
     as_file = {"Content-Disposition": "attachment; filename=a"}
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -384,7 +385,6 @@ def test_values_reach_their_places(operation: str, mode: Mode) -> None:
     else:
         assert lookups == asked if mode == "full" else lookups <= asked
     query = {name: request.url.params.get_list(name) for name in request.url.params}
-    assert {name: json.loads(*query.pop(name)) for name in case.texts} == case.texts
     assert query == case.query
     if has_text_body(endpoint):
         assert request.headers["content-type"] == "text/plain"

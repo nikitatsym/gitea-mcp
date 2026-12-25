@@ -15,10 +15,8 @@ scoped to this module's own `fsem-repos-` names and never to a global count.
 
 from __future__ import annotations
 
-import base64
-
 import pytest
-from conftest import ADMIN_USER
+from conftest import ADMIN_USER, file_text
 
 pytestmark = pytest.mark.integration
 
@@ -71,18 +69,15 @@ def _searched_repos(agent, query: str, **params) -> list[str]:
     return [r["full_name"] for r in found if r["full_name"].startswith(mine)]
 
 
-def _file_text(agent, **params) -> str:
-    """Decoded body of the probe file as RepoGetContents serves it."""
-    result = agent.op("gitea_read", "RepoGetContents",
+def _size(agent, **params) -> int:
+    """Size of the probe file as RepoGetContents tells it."""
+    return agent.op("gitea_read", "RepoGetContents",
         owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH, **params,
-    )
-    return base64.b64decode(result["content"]).decode()
+    )["size"]
 
 
 def _raw_text(agent, **params) -> str:
-    return agent.text("gitea_read", "RepoGetRawFile",
-        owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH, **params,
-    )
+    return file_text(agent, owner=ADMIN_USER, repo=REPO_TAGGED, filepath=PROBE_PATH, **params)
 
 
 def _dir_entries(agent, **params) -> set[str]:
@@ -238,12 +233,13 @@ class TestRepoFilterSemantics:
         assert _full(REPO_UNTAGGED) not in public_only
         assert _full(REPO_PUBLIC) in public_only
 
-    # ── ref: RepoGetContents / RepoGetRawFile / RepoGetDirContents ──
+    # ── ref: RepoGetContents / RepoGetRawFileOrLFS / RepoGetDirContents ──
 
     def test_contents_ref_selects_the_branch(self, agent):
         """`ref` reads the named branch; omitting it reads the default branch."""
-        assert _file_text(agent) == DEFAULT_TEXT
-        assert _file_text(agent, ref=REF_BRANCH) == BRANCH_TEXT
+        assert len(DEFAULT_TEXT) != len(BRANCH_TEXT)
+        assert _size(agent) == len(DEFAULT_TEXT)
+        assert _size(agent, ref=REF_BRANCH) == len(BRANCH_TEXT)
 
     def test_raw_file_ref_selects_the_branch(self, agent):
         """Same file, raw endpoint: `ref` must move the same way."""

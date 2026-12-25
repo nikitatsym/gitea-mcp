@@ -157,6 +157,12 @@ def mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> GiteaCl
 # ── Test helpers ──────────────────────────────────────────────────────────────
 
 
+def file_text(agent: AgentSimulator, **where: Any) -> str:
+    """The content of a file of a repository."""
+    answer = agent.op("gitea_read", "RepoGetRawFileOrLFS", **where)
+    return Path.from_uri(answer["file"]).read_bytes().decode()
+
+
 def wait_for_pr_mergeable(
     agent: AgentSimulator,
     owner: str,

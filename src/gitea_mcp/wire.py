@@ -1,7 +1,6 @@
 """Turn the validated inputs of any generated operation into its request, by the binding alone."""
 
 import base64
-import json
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -41,8 +40,6 @@ class Input:
     name: str | None = None
     fixed: Any = None
     encoding: Literal["base64"] | None = None
-    key: str | None = None
-    """The field of the JSON object that the query input `wire` carries as text."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,11 +81,8 @@ def call(
     """
     path = binding.path
     query: list[tuple[str, str]] = []
-    texts: dict[str, dict[str, Any]] = {}
     body: dict[str, Any] = {}
     for target in binding.inputs:
-        if target.key:
-            texts.setdefault(target.wire, {})
         if target.name is None:
             value = target.fixed
         elif target.name in values:
@@ -99,13 +93,10 @@ def call(
             continue
         if target.place in ("body", "form"):
             body[target.wire] = value
-        elif target.key:
-            texts[target.wire][target.key] = value
         elif target.place == "query":
             query += [(target.wire, text) for text in _query_texts(target.wire, value)]
         else:
             path = path.replace(f"{{{target.wire}}}", segment(target.wire, value))
-    query += [(wire, json.dumps(fields)) for wire, fields in texts.items()]
     auth: dict[str, Any] = {"auth": login} if login else {}
     if binding.pages:
         whole = binding.pages == "all" and "page" not in values

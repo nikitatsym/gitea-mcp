@@ -10,10 +10,8 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import ADMIN_USER, TEST_GITEA, TESTS_DIR, AgentSimulator, agent_session
+from conftest import ADMIN_USER, TEST_GITEA, TESTS_DIR, AgentSimulator
 from mcp_plinth import ToolError
-
-from gitea_mcp import GiteaClient, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -149,19 +147,6 @@ def test_the_token_of_the_server_does_not_stand_in_for_a_wrong_password(agent: A
         with pytest.raises(ToolError, match="^API 401 "):
             agent.op(group, operation, **params, username="a\nb", password=PASSWORD)
     assert NAME not in [token["name"] for token in agent.op(READ, "UserGetTokens", username=OTHER)]
-
-
-def test_a_token_that_may_only_read_gets_files(agent: AgentSimulator) -> None:
-    token = agent.op(ADMIN, "UserCreateToken", name=NAME, scopes=["read:repository"])["sha1"]
-    settings = Settings(gitea_url=TEST_GITEA["GITEA_URL"], gitea_token=token)
-    with agent_session(GiteaClient(settings=settings)) as reader:
-        found = reader.op(READ, "RepoGetFileContents", **REPO, files=["README.md", "absent"], ref="main")
-        with pytest.raises(ToolError, match="^API 403 .*required scope"):
-            reader.op(READ, "RepoGetFileContentsPost", **REPO, files=["README.md"])
-    agent.op(ADMIN, "UserDeleteAccessToken", token=NAME)
-
-    assert found == agent.op(READ, "RepoGetFileContentsPost", **REPO, files=["README.md", "absent"], ref="main")
-    assert [item and item["path"] for item in found["items"]] == ["README.md", None]
 
 
 def test_references_by_the_beginning_of_the_name(agent: AgentSimulator) -> None:

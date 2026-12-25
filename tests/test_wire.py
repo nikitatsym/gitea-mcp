@@ -62,11 +62,11 @@ def test_a_path_value_cannot_lead_to_another_endpoint(name) -> None:
     assert error == f"username: {name!r} does not name anything"
 
 
-def test_a_raw_file_that_is_not_text_is_an_error() -> None:
+def test_a_text_that_is_not_utf_8_is_an_error() -> None:
     with agent_session(mock_client(lambda r: httpx2.Response(200, content=b"\xff\xfe"))) as agent:
-        error = _refusal(agent, "gitea_read", "RepoGetRawFile", **REPO, filepath="logo.png")
+        error = _refusal(agent, "gitea_read", "RepoDownloadPullDiffOrPatch", **REPO, index=1, diffType="diff")
 
-    assert error.startswith("/repos/me/proj/raw/logo.png is not UTF-8 text: ")
+    assert error.startswith("/repos/me/proj/pulls/1.diff is not UTF-8 text: ")
 
 
 def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
@@ -94,7 +94,10 @@ def test_nested_files_are_encoded_and_omitted_fields_stay_out() -> None:
     ("operation", "answer", "advice"),
     [
         ("RepoGetContents", [], "docs is a directory; list it with RepoGetDirContents"),
-        ("RepoGetDirContents", {}, "docs is not a directory; read it with RepoGetContents"),
+        (
+            "RepoGetDirContents", {},
+            "docs is not a directory; RepoGetContents tells what it is, RepoGetRawFileOrLFS gets the content of a file",
+        ),
     ],
 )
 def test_a_file_and_a_directory_are_not_confused(operation, answer, advice) -> None:

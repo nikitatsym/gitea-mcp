@@ -19,6 +19,7 @@ READ, WRITE, ADMIN, DELETE = "gitea_read", "gitea_write", "gitea_admin_write", "
 NAME = f"issues-{time.time_ns()}"
 REPO, OTHER = {"owner": ADMIN_USER, "repo": NAME}, {"owner": ADMIN_USER, "repo": f"{NAME}-other"}
 BODY = "<brief>b</brief>"
+PARTLY = "Gitea may have applied a part of this change before the error"
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -96,9 +97,29 @@ def test_an_edit_keeps_what_it_does_not_name(agent: AgentSimulator, full: dict[s
         ({"assignee": ADMIN_USER}, "assignee - Gitea deprecates it: use assignees"),
         ({"state": "close"}, "state - Input should be"),
     ]:
-        with pytest.raises(ToolError, match=why):
+        with pytest.raises(ToolError, match=why) as refusal:
             agent.op(WRITE, "IssueEditIssue", **issue, title="other", **given)
         assert _state(agent, issue) == state, given
+        assert (PARTLY in str(refusal.value)) == ("API" in why), given
+
+
+@pytest.mark.parametrize(
+    ("given", "status", "applied"),
+    [
+        ({"projects": [99999]}, 400, {"title": "new", "state": "closed"}),
+        ({"assignees": [f"{NAME}-nobody"]}, 500, {"title": "new"}),
+    ],
+)
+def test_an_edit_that_gitea_breaks_off_says_that_a_part_may_be_done(agent: AgentSimulator, given, status, applied) -> None:
+    issue = REPO | {"index": agent.op(WRITE, "IssueCreateIssue", **REPO, title="old", body=BODY)["number"]}
+    before = _state(agent, issue)
+
+    with pytest.raises(ToolError, match=f"^API {status} PATCH ") as refusal:
+        agent.op(WRITE, "IssueEditIssue", **issue, title="new", state="closed", **given)
+
+    assert PARTLY in str(refusal.value)
+    assert "Read the issue again with IssueGetIssue" in str(refusal.value)
+    assert _state(agent, issue) == before | applied
 
 
 def test_what_a_stranger_may_not_set_is_left_out(agent: AgentSimulator, full: dict[str, Any]) -> None:

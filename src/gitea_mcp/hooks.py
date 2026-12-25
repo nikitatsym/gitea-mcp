@@ -3,6 +3,7 @@
 Encodings are data, see codegen/amendments.toml.
 """
 
+import base64
 import functools
 from collections.abc import Callable
 from importlib.metadata import version
@@ -11,7 +12,7 @@ from typing import Any
 from mcp_plinth import ToolError
 
 from .config import allow_public
-from .core import get_client
+from .core import get_client, server
 from .logs import asked_lines, compile_filter, unpack
 from .lookups import (
     filters_exist,
@@ -21,9 +22,9 @@ from .lookups import (
     settings_have_effect,
 )
 from .prepare import (
-    files_answer,
     slim_comments,
     slim_commits,
+    slim_entries,
     slim_issues,
     slim_job,
     slim_jobs,
@@ -44,6 +45,11 @@ Login = Callable[[Values], tuple[str, str]]
 BEFORE: dict[str, list[Before]] = {}
 AFTER: dict[str, list[After]] = {}
 LOGIN: dict[str, Login] = {}
+AFTER_ERROR = {
+    "IssueEditIssue": "Gitea may have applied a part of this change before the error, such as the title "
+    "or the state. Read the issue again with IssueGetIssue before the next edit.",
+}
+"""What to add to an error that Gitea answers the request with."""
 
 
 def before(*operations: str) -> Callable[[Before], Before]:
@@ -166,6 +172,15 @@ def the_filter_is_a_regex(values: Values) -> None:
         compile_filter(values["filter"])
 
 
+@before("RepoGetContentsExt")
+def the_content_is_not_asked_for(values: Values) -> None:
+    if "file_content" in values.get("includes", "").split(","):
+        raise ToolError(
+            "includes: file_content is not taken, a file of any size would go through the context of the "
+            "agent. RepoGetRawFileOrLFS gives it as a file"
+        )
+
+
 @login("UserCreateToken", "UserDeleteAccessToken", "UserGetTokens")
 def user_and_password(values: Values) -> tuple[str, str]:
     """Gitea takes no token here, but it takes one in the place of the password."""
@@ -275,9 +290,6 @@ def sum_up_all_statuses(result: Any, values: Values) -> Any:
     return result | {"state": state, "total_count": len(result["statuses"])}
 
 
-after("RepoGetFileContents", "RepoGetFileContentsPost")(files_answer)
-
-
 @after("DownloadActionsRunJobLogs")
 def log_of_a_job(result: Any, values: Values) -> Any:
     return asked_lines(result, values)
@@ -302,6 +314,31 @@ def attached_file(result: Any, values: Values) -> Any:
     return save_file(client, "GET", f"{client.base_url}/attachments/{file}", follow_redirects=True)
 
 
+@after("GetBlob")
+def blob(result: Any, values: Values) -> Any:
+    if result["content"] is None:
+        raise ToolError(
+            f"the blob has {result['size']} bytes, more than Gitea gives out by the SHA. "
+            "RepoGetRawFileOrLFS gets a file of any size by its path"
+        )
+    return server.save_file(result["sha"], [base64.b64decode(result["content"])])
+
+
+_compact(
+    slim_entries,
+    "RepoApplyDiffPatch",
+    "RepoChangeAndDeleteFiles",
+    "RepoChangeFiles",
+    "RepoCreateFile",
+    "RepoForcePushFiles",
+    "RepoGetContents",
+    "RepoGetContentsExt",
+    "RepoGetContentsList",
+    "RepoGetDirContents",
+    "RepoUpdateFile",
+)
+
+
 @after("RepoGetContents")
 def one_entry(result: Any, values: Values) -> Any:
     is_directory = isinstance(result, list)
@@ -314,5 +351,8 @@ def one_entry(result: Any, values: Values) -> Any:
 def directory(result: Any, values: Values) -> Any:
     is_directory = isinstance(result, list)
     if not is_directory:
-        raise ToolError(f"{values['filepath']} is not a directory; read it with RepoGetContents")
+        raise ToolError(
+            f"{values['filepath']} is not a directory; RepoGetContents tells what it is, "
+            "RepoGetRawFileOrLFS gets the content of a file"
+        )
     return result

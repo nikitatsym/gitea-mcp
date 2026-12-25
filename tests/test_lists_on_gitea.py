@@ -205,12 +205,6 @@ def test_the_files_of_a_commit(agent: AgentSimulator, repo: int) -> None:
     assert [len(page["tree"]) for page in tree] == [20, 20, 5]
     assert [f"many/{entry['path']}" for page in tree for entry in page["tree"]] == paths
     assert {page["total_count"] for page in tree} == {MANY}
-    asked = [*paths[:3], "absent", *paths[3:]]
-    for operation in ("RepoGetFileContentsPost", "RepoGetFileContents"):
-        pages = _pages(agent, operation, **TARGET, files=asked)
-        assert [len(page["items"]) for page in pages] == [30, MANY + 1 - 30]
-        found = [entry and entry["path"] for page in pages for entry in page["items"]]
-        assert found == [None if path == "absent" else path for path in asked]
 
 
 def test_a_timeline(agent: AgentSimulator, repo: int) -> None:

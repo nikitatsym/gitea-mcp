@@ -4339,29 +4339,6 @@
     {"name": "ref", "in": "query", "wire": "ref"}
    ]
   },
-  "RepoGetFileContents": {
-   "method": "GET",
-   "path": "/repos/{owner}/{repo}/file-contents",
-   "response": "list",
-   "inputs": [
-    {"name": "owner", "in": "path", "wire": "owner"},
-    {"name": "repo", "in": "path", "wire": "repo"},
-    {"name": "ref", "in": "query", "wire": "ref"},
-    {"name": "files", "in": "query", "wire": "body", "key": "files"}
-   ]
-  },
-  "RepoGetFileContentsPost": {
-   "method": "POST",
-   "path": "/repos/{owner}/{repo}/file-contents",
-   "response": "list",
-   "body": "json",
-   "inputs": [
-    {"name": "owner", "in": "path", "wire": "owner"},
-    {"name": "repo", "in": "path", "wire": "repo"},
-    {"name": "ref", "in": "query", "wire": "ref"},
-    {"name": "files", "in": "body", "wire": "files"}
-   ]
-  },
   "RepoGetGitHook": {
    "method": "GET",
    "path": "/repos/{owner}/{repo}/hooks/git/{id}",
@@ -4551,17 +4528,6 @@
     {"name": "owner", "in": "path", "wire": "owner"},
     {"name": "repo", "in": "path", "wire": "repo"},
     {"name": "name", "in": "path", "wire": "name"}
-   ]
-  },
-  "RepoGetRawFile": {
-   "method": "GET",
-   "path": "/repos/{owner}/{repo}/raw/{filepath}",
-   "response": "text",
-   "inputs": [
-    {"name": "owner", "in": "path", "wire": "owner"},
-    {"name": "repo", "in": "path", "wire": "repo"},
-    {"name": "filepath", "in": "path", "wire": "filepath"},
-    {"name": "ref", "in": "query", "wire": "ref"}
    ]
   },
   "RepoGetRawFileOrLFS": {

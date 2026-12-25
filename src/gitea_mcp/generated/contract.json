@@ -762,11 +762,11 @@
   },
   "GetBlob": {
    "group": "gitea_read",
-   "doc": "Gets the blob of a repository.",
+   "doc": "Get a blob as a file, by its SHA alone: also one that has no path, such as a blob that a tag points to.\n\nFor an LFS file it is the pointer. Gitea gives out at most 10 MiB by default; RepoGetRawFileOrLFS gets a\nfile of any size by its path.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
-    {"name": "sha", "type": "string", "required": true, "doc": "SHA of the blob, from RepoGetContents or GetTree; not of a commit."}
+    {"name": "sha", "type": "string", "required": true, "doc": "SHA of the blob, from RepoGetContents, GetTree or RepoListGitRefs; not of a commit."}
    ]
   },
   "GetCurrentToken": {
@@ -1422,7 +1422,7 @@
     {"name": "index", "type": "int", "required": true, "doc": "index of the issue to edit."},
     {"name": "assignees", "type": {"list": "string"}, "doc": "Usernames of all assignees that the issue shall have; [] removes them."},
     {"name": "body", "type": "string", "doc": "The new text as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
-    {"name": "content_version", "type": "int", "doc": "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and changes nothing."},
+    {"name": "content_version", "type": "int", "doc": "The content_version of the issue as you have read it: if the text has changed since, Gitea answers with a 409 error and keeps that text."},
     {"name": "due_date", "type": "datetime", "not_with": ["unset_due_date"], "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z. Not together with unset_due_date."},
     {"name": "milestone", "type": "int", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title; 0 takes the issue off its milestone. An unknown one refuses the call."},
     {"name": "projects", "type": {"list": "int"}, "doc": "IDs of all projects that the issue shall be in, from RepoListProjects, OrgListProjects or UserListProjects; [] removes it from all."},
@@ -2963,18 +2963,18 @@
     {"name": "block_on_official_review_requests", "type": "bool"},
     {"name": "block_on_outdated_branch", "type": "bool"},
     {"name": "block_on_rejected_reviews", "type": "bool"},
-    {"name": "bypass_allowlist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
-    {"name": "bypass_allowlist_usernames", "type": {"list": "string"}},
+    {"name": "bypass_allowlist_teams", "type": {"list": "string"}, "on_if": {"enable_bypass_allowlist": [true]}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams. A list with items is taken only if enable_bypass_allowlist is true."},
+    {"name": "bypass_allowlist_usernames", "type": {"list": "string"}, "on_if": {"enable_bypass_allowlist": [true]}, "doc": "A list with items is taken only if enable_bypass_allowlist is true."},
     {"name": "dismiss_stale_approvals", "type": "bool"},
     {"name": "enable_approvals_whitelist", "type": "bool"},
     {"name": "enable_bypass_allowlist", "type": "bool"},
-    {"name": "enable_force_push", "type": "bool"},
-    {"name": "enable_force_push_allowlist", "type": "bool"},
+    {"name": "enable_force_push", "type": "bool", "on_if": {"enable_push": [true]}, "doc": "true is taken only if enable_push is true."},
+    {"name": "enable_force_push_allowlist", "type": "bool", "on_if": {"enable_force_push": [true]}, "doc": "Whether only those on the force push allowlist may force-push. true is taken only if enable_force_push is true."},
     {"name": "enable_merge_whitelist", "type": "bool"},
     {"name": "enable_push", "type": "bool"},
-    {"name": "enable_push_whitelist", "type": "bool"},
+    {"name": "enable_push_whitelist", "type": "bool", "on_if": {"enable_push": [true]}, "doc": "Whether only those on the push whitelist may push. true is taken only if enable_push is true."},
     {"name": "enable_status_check", "type": "bool"},
-    {"name": "force_push_allowlist_deploy_keys", "type": "bool"},
+    {"name": "force_push_allowlist_deploy_keys", "type": "bool", "on_if": {"enable_force_push_allowlist": [true]}, "doc": "true is taken only if enable_force_push_allowlist is true."},
     {"name": "force_push_allowlist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
     {"name": "force_push_allowlist_usernames", "type": {"list": "string"}},
     {"name": "ignore_stale_approvals", "type": "bool"},
@@ -2982,7 +2982,7 @@
     {"name": "merge_whitelist_usernames", "type": {"list": "string"}},
     {"name": "priority", "type": "int"},
     {"name": "protected_file_patterns", "type": "string"},
-    {"name": "push_whitelist_deploy_keys", "type": "bool"},
+    {"name": "push_whitelist_deploy_keys", "type": "bool", "on_if": {"enable_push_whitelist": [true]}, "doc": "true is taken only if enable_push_whitelist is true."},
     {"name": "push_whitelist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
     {"name": "push_whitelist_usernames", "type": {"list": "string"}},
     {"name": "require_signed_commits", "type": "bool"},
@@ -3511,7 +3511,7 @@
   },
   "RepoEditBranchProtection": {
    "group": "gitea_admin_write",
-   "doc": "Edit a branch protections for a repository. Only fields that are set will be changed",
+   "doc": "Edit a branch protection of a repository.\n\nWhat is omitted stays as it is, but turning off enable_push, enable_force_push or enable_bypass_allowlist\nalso drops what depends on it.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3523,18 +3523,18 @@
     {"name": "block_on_official_review_requests", "type": "bool"},
     {"name": "block_on_outdated_branch", "type": "bool"},
     {"name": "block_on_rejected_reviews", "type": "bool"},
-    {"name": "bypass_allowlist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
-    {"name": "bypass_allowlist_usernames", "type": {"list": "string"}},
+    {"name": "bypass_allowlist_teams", "type": {"list": "string"}, "on_if": {"enable_bypass_allowlist": [true]}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams. A list with items is taken only if enable_bypass_allowlist is true."},
+    {"name": "bypass_allowlist_usernames", "type": {"list": "string"}, "on_if": {"enable_bypass_allowlist": [true]}, "doc": "A list with items is taken only if enable_bypass_allowlist is true."},
     {"name": "dismiss_stale_approvals", "type": "bool"},
     {"name": "enable_approvals_whitelist", "type": "bool"},
-    {"name": "enable_bypass_allowlist", "type": "bool"},
-    {"name": "enable_force_push", "type": "bool"},
-    {"name": "enable_force_push_allowlist", "type": "bool"},
+    {"name": "enable_bypass_allowlist", "type": "bool", "doc": "false also removes the names of users and teams from the bypass allowlist, and a later true does not bring them back."},
+    {"name": "enable_force_push", "type": "bool", "doc": "false also turns off enable_force_push_allowlist and force_push_allowlist_deploy_keys, and a later true does not turn them on again: pass them along."},
+    {"name": "enable_force_push_allowlist", "type": "bool", "only_if": {"enable_force_push": "given"}, "on_if": {"enable_force_push": [true]}, "doc": "Whether only those on the force push allowlist may force-push. Taken only if enable_force_push is given. true is taken only if enable_force_push is true."},
     {"name": "enable_merge_whitelist", "type": "bool"},
-    {"name": "enable_push", "type": "bool"},
-    {"name": "enable_push_whitelist", "type": "bool"},
+    {"name": "enable_push", "type": "bool", "doc": "false also turns off enable_push_whitelist and push_whitelist_deploy_keys, and a later true does not turn them on again: pass them along."},
+    {"name": "enable_push_whitelist", "type": "bool", "only_if": {"enable_push": "given"}, "on_if": {"enable_push": [true]}, "doc": "Whether only those on the push whitelist may push. Taken only if enable_push is given. true is taken only if enable_push is true."},
     {"name": "enable_status_check", "type": "bool"},
-    {"name": "force_push_allowlist_deploy_keys", "type": "bool"},
+    {"name": "force_push_allowlist_deploy_keys", "type": "bool", "only_if": {"enable_force_push_allowlist": "given"}, "on_if": {"enable_force_push_allowlist": [true]}, "doc": "Taken only if enable_force_push_allowlist is given. true is taken only if enable_force_push_allowlist is true."},
     {"name": "force_push_allowlist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
     {"name": "force_push_allowlist_usernames", "type": {"list": "string"}},
     {"name": "ignore_stale_approvals", "type": "bool"},
@@ -3542,7 +3542,7 @@
     {"name": "merge_whitelist_usernames", "type": {"list": "string"}},
     {"name": "priority", "type": "int"},
     {"name": "protected_file_patterns", "type": "string"},
-    {"name": "push_whitelist_deploy_keys", "type": "bool"},
+    {"name": "push_whitelist_deploy_keys", "type": "bool", "only_if": {"enable_push_whitelist": "given"}, "on_if": {"enable_push_whitelist": [true]}, "doc": "Taken only if enable_push_whitelist is given. true is taken only if enable_push_whitelist is true."},
     {"name": "push_whitelist_teams", "type": {"list": "string"}, "doc": "Names of teams of the organization. Gitea ignores them in a repository of a user, which has no teams."},
     {"name": "push_whitelist_usernames", "type": {"list": "string"}},
     {"name": "require_signed_commits", "type": "bool"},
@@ -3801,7 +3801,7 @@
   },
   "RepoGetContents": {
    "group": "gitea_read",
-   "doc": "Get the metadata and the base64 content of a file, or the target of a symlink or a submodule.",
+   "doc": "Get the metadata of a file, or the target of a symlink or a submodule.\n\nA change of the file needs its `sha`. RepoGetRawFileOrLFS gets the content.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3811,13 +3811,13 @@
   },
   "RepoGetContentsExt": {
    "group": "gitea_read",
-   "doc": "The extended \"contents\" API, to get file metadata and/or content, or list a directory.\n\nIt guarantees that only one of the response fields is set if the request succeeds. Users can pass \"includes=file_content\" or \"includes=lfs_metadata\" to retrieve more fields. \"includes=file_content\" only works for single file, if you need to retrieve file contents in batch, use \"file-contents\" API after listing the directory.",
+   "doc": "Get the metadata of a file, a symlink or a submodule in `file_contents`, or of the entries of a directory in `dir_contents`.\n\nRepoGetRawFileOrLFS gets the content of a file.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
     {"name": "filepath", "type": "string", "doc": "Path of a directory, file, symlink or submodule. Omit it for the root."},
     {"name": "ref", "type": "string", "doc": "the name of the commit/branch/tag, default to the repository\u2019s default branch."},
-    {"name": "includes", "type": "string", "doc": "By default this API's response only contains file's metadata. Use comma-separated \"includes\" options to retrieve more fields. Option \"file_content\" will try to retrieve the file content, \"lfs_metadata\" will try to retrieve LFS metadata, \"commit_metadata\" will try to retrieve commit metadata, and \"commit_message\" will try to retrieve commit message."}
+    {"name": "includes", "type": "string", "doc": "What to add to the metadata, comma separated: lfs_metadata for lfs_oid and lfs_size, commit_metadata for the SHA and the dates of the last commit, commit_message for its message."}
    ]
   },
   "RepoGetContentsList": {
@@ -3847,26 +3847,6 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "filepath", "type": "string", "required": true, "doc": "filepath of file to get."},
     {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
-   ]
-  },
-  "RepoGetFileContents": {
-   "group": "gitea_read",
-   "doc": "Get the metadata and contents of requested files, with a token that may only read.\n\nRepoGetFileContentsPost does the same with a longer list: here the names go into the URL, and Gitea wants\na token that may write for the other. The answer is the same: {items, next}, where `next` is the params\nto get the files that did not fit.",
-   "inputs": [
-    {"name": "owner", "type": "string", "required": true},
-    {"name": "repo", "type": "string", "required": true},
-    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."},
-    {"name": "files", "type": {"list": "string"}, "doc": "Files is the list of file paths to retrieve."}
-   ]
-  },
-  "RepoGetFileContentsPost": {
-   "group": "gitea_read",
-   "doc": "Get the metadata and contents of requested files.\n\nAnswers {items, next}. The items are in the order of files, with null for a file that could not\nbe read. Gitea stops at 30 files or 100 MiB by default: then `next` is the params to get the rest.\nA file too large for the answer has size > 0 and null for encoding and content; get it with\nRepoGetRawFileOrLFS.",
-   "inputs": [
-    {"name": "owner", "type": "string", "required": true},
-    {"name": "repo", "type": "string", "required": true},
-    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."},
-    {"name": "files", "type": {"list": "string"}, "doc": "Files is the list of file paths to retrieve."}
    ]
   },
   "RepoGetGitHook": {
@@ -4038,16 +4018,6 @@
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
     {"name": "name", "type": "string", "required": true, "doc": "The remote_name from RepoListPushMirrors, not the URL."}
-   ]
-  },
-  "RepoGetRawFile": {
-   "group": "gitea_read",
-   "doc": "Get a text file from a repository, as text.\n\nRepoGetRawFileOrLFS gets any file.",
-   "inputs": [
-    {"name": "owner", "type": "string", "required": true},
-    {"name": "repo", "type": "string", "required": true},
-    {"name": "filepath", "type": "string", "required": true, "doc": "Path of the file in the repository."},
-    {"name": "ref", "type": "string", "doc": "The name of the commit/branch/tag. Default to the repository\u2019s default branch."}
    ]
   },
   "RepoGetRawFileOrLFS": {

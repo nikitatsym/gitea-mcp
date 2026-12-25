@@ -14,6 +14,7 @@ from contextlib import ExitStack, contextmanager
 
 import pytest
 from conftest import (
+    file_text,
     plant_bare_repo,
     upload_generic_package,
     wait_for_pr_mergeable,
@@ -177,15 +178,14 @@ class TestAgentWorkflow:
         )
         assert result["content"]["name"] == "hello.py"
 
-    def test_21_get_file_content(self, agent):
-        """Agent reads the file back."""
+    def test_21_get_file_metadata(self, agent):
+        """Agent looks the file up, whose sha the next change needs."""
         result = agent.op("gitea_read", "RepoGetContents",
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",
         )
         assert result["name"] == "hello.py"
-        assert result.get("content") is not None  # base64 content
         TestAgentWorkflow._file_sha = result["sha"]
 
     def test_22_update_file(self, agent):
@@ -211,8 +211,8 @@ class TestAgentWorkflow:
         assert any(f["name"] == "hello.py" for f in result)
 
     def test_24_get_raw_file(self, agent):
-        """Agent reads raw file content."""
-        result = agent.text("gitea_read", "RepoGetRawFile",
+        """Agent reads the content of the file."""
+        result = file_text(agent,
             owner=self.owner,
             repo=self.repo_name,
             filepath="src/hello.py",

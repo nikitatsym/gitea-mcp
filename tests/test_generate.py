@@ -70,6 +70,7 @@ def _build(monkeypatch, spec: Any, amendments: dict[str, Any], answer: Any = Non
     contract, binding = _generate(ROW, amendments, spec)
     monkeypatch.setattr(operations, "BEFORE", {})
     monkeypatch.setattr(operations, "AFTER", {})
+    monkeypatch.setattr(operations, "AFTER_ERROR", {})
     monkeypatch.setattr(operations, "LOGIN", {})
     requests: list[httpx2.Request] = []
 
@@ -680,19 +681,6 @@ def test_an_input_that_the_server_fills_in_can_be_omitted_anywhere() -> None:
     assert field == {"name": "id", "type": "int", "doc": "Default: your own thing."}
 
 
-def test_a_text_in_the_query_can_carry_an_object(monkeypatch) -> None:
-    amendments = {"thingEdit": {"skip-to": {"json": "Place", "reason": "r"}}}
-    spec = copy.deepcopy(SPEC)
-    spec["definitions"]["Place"] = {"type": "object", "properties": {"pages": {"type": "array", "items": {"type": "integer"}}}}
-
-    for given in ({"pages": [1, 2]}, {}):
-        request, _ = _call(monkeypatch, spec, given, amendments=amendments)
-        assert json.loads(request.url.params["skip-to"]) == given
-    for name, change in [("skip-to", "Gone"), ("id", "Place")]:
-        with pytest.raises(generate.Refused, match=rf"^ThingEdit\.{name}: `json` needs a text in the query"):
-            _generate(ROW, {"thingEdit": {name: {"json": change, "reason": "r"}}}, spec)
-
-
 def test_every_endpoint_needs_a_row_and_one_row_can_serve_two() -> None:
     spec = copy.deepcopy(SPEC)
     spec["paths"]["/things"] = {"post": EDIT | {"operationId": "thingAdd", "parameters": EDIT["parameters"][1:]}}
@@ -709,6 +697,62 @@ def test_every_endpoint_needs_a_row_and_one_row_can_serve_two() -> None:
     spec["paths"]["/things"]["post"]["parameters"] = []
     with pytest.raises(generate.Refused, match="^ThingEdit: `also` names thingAdd, which has other inputs"):
         _generate(both, optional, spec)
+
+
+def test_a_row_can_close_an_endpoint_for_a_reason() -> None:
+    spec = _at("paths", "/other", {"post": EDIT | {"operationId": "thingAdd"}})
+    closed = {"ThingAdd": {"closed": "ThingEdit does it too."}}
+
+    contract, binding = _generate(ROW | closed, {}, spec)
+
+    assert contract["operations"].keys() == binding["operations"].keys() == {"ThingEdit"}
+    for table, message in [
+        (ROW | {"ThingAdd": {"closed": " "}}, "ThingAdd: a closed endpoint has a reason and nothing else"),
+        (ROW | {"ThingAdd": closed["ThingAdd"] | ROW["ThingEdit"]}, "ThingAdd: a closed endpoint has a reason and nothing else"),
+        (ROW | closed | {"ThingGone": {"closed": "r"}}, "ThingGone: the spec has no operation ThingGone"),
+        (closed | {"ThingEdit": {"closed": "r"}, "ThingMake": ROW["ThingEdit"] | {"endpoint": "thingEdit", "renamed": "r"}}, r"\['thingEdit'\] are closed, but an operation serves them"),
+    ]:
+        with pytest.raises(generate.Refused, match=f"^{message}"):
+            _generate(table, {}, spec)
+
+
+SWITCHES = {"on": {"type": "boolean"}, "only": {"type": "boolean"}, "names": {"type": "array", "items": {"type": "string"}}}
+SWITCH_RULES = {
+    "only": {"only_if": {"on": "given"}, "on_if": {"on": [True]}, "reason": "r"},
+    "names": {"on_if": {"on": [True]}, "reason": "r"},
+}
+
+
+@pytest.mark.parametrize(
+    ("given", "why"),
+    [
+        ({"on": True, "only": True, "names": ["a"]}, None),
+        ({"on": False, "only": False, "names": []}, None),
+        ({"names": []}, None),
+        ({"only": True}, "only is taken only if on is true in the same call"),
+        ({"on": False, "only": True}, "only is taken only if on is true in the same call"),
+        ({"only": False}, "only is taken only if on is given"),
+        ({"names": ["a"]}, "names is taken only if on is true in the same call"),
+    ],
+)
+def test_a_rule_for_what_an_input_turns_on(monkeypatch, given, why) -> None:
+    amendments = {"ThingOption": SWITCH_RULES}
+    if why is None:
+        request, _ = _call(monkeypatch, _with(SWITCHES), given, amendments=amendments)
+        assert json.loads(request.content) == {"id": 2} | given
+        return
+    with pytest.raises(ToolError, match=f"  - params - {why}( |$)"):
+        _call(monkeypatch, _with(SWITCHES), given, amendments=amendments)
+
+
+def test_a_rule_for_what_an_input_turns_on_is_told_and_fits_what_has_an_off() -> None:
+    contract, _ = _generate(ROW, {"ThingOption": SWITCH_RULES}, _with(SWITCHES))
+    docs = {field["name"]: field.get("doc") for field in contract["operations"]["ThingEdit"]["inputs"]}
+
+    assert docs["only"] == "Taken only if on is given. true is taken only if on is true."
+    assert docs["names"] == "A list with items is taken only if on is true."
+    with pytest.raises(generate.Refused, match=r"^ThingEdit\.note: `on_if` is for a boolean or a list"):
+        _generate(ROW, {"ThingOption": {"note": SWITCH_RULES["names"]}}, _with(SWITCHES))
 
 
 @pytest.mark.parametrize("row", [{"max_bytes": 9, "response": "bytes"}, {"max_bytes": 9, "too_large": "a", "response": "file"}])

@@ -5,7 +5,6 @@ Each call names its group, so an operation that moves to another group fails her
 
 from __future__ import annotations
 
-import base64
 import subprocess
 import time
 from collections.abc import Iterator
@@ -14,7 +13,14 @@ from typing import Any
 
 import httpx2
 import pytest
-from conftest import ADMIN_PASS, ADMIN_USER, TESTS_DIR, AgentSimulator, agent_session
+from conftest import (
+    ADMIN_PASS,
+    ADMIN_USER,
+    TESTS_DIR,
+    AgentSimulator,
+    agent_session,
+    file_text,
+)
 from mcp_plinth import ToolError
 from spec import CODEGEN
 
@@ -391,9 +397,8 @@ def test_files_are_written_and_read_as_text(agent: AgentSimulator) -> None:
     )
     assert created["commit"]["author"]["name"] == "Someone"
     assert created["commit"]["author"]["date"] == "2020-01-02T00:04:05Z"
-    assert agent.text("gitea_read", "RepoGetRawFile", **TARGET, filepath=path) == text
+    assert file_text(agent, **TARGET, filepath=path) == text
     entry = agent.op("gitea_read", "RepoGetContents", **TARGET, filepath=path)
-    assert base64.b64decode(entry["content"]).decode() == text
 
     agent.op(
         "gitea_write", "RepoChangeFiles",

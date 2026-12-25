@@ -45,7 +45,7 @@ Or use the interactive **[Setup Page](https://nikitatsym.github.io/gitea-mcp/)**
 
 ### HTTP
 
-`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. Only programs on this machine can use it, unless `MCP_BEARER_TOKEN` is set: then every request needs `Authorization: Bearer <token>`, and `--host` may be any address. For access from another machine use HTTPS, for example from a reverse proxy. The operations with [files](#files) do not work in this mode.
+`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. Only programs on this machine can use it, unless `MCP_BEARER_TOKEN` is set: then every request needs `Authorization: Bearer <token>`, and `--host` may be any address. For access from another machine use HTTPS, for example from a reverse proxy. The operations with [files](#files) do not work in this mode, so the files of a repository cannot be read in it.
 
 The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances. Importing it does not turn on [crash reports](#errors): the host calls `mcp_plinth.report_crashes()` itself, once in each process.
 
@@ -113,7 +113,8 @@ not mention. Such a call is refused, and the error says what to pass:
   way `units_map` of `OrgEditTeam` needs every unit, with `none` for no access;
 - a value outside a closed list, such as a webhook event or a unit of a team, is an error;
 - so is an empty value that Gitea ignores, and an input that has no effect beside the others, such as
-  `internal_tracker` without `has_issues` in `RepoEdit`.
+  `internal_tracker` without `has_issues` in `RepoEdit`, or `enable_push_whitelist` without `enable_push`
+  in `RepoEditBranchProtection`, even if the rule has `enable_push` on already.
 
 Some omissions the server fills in, where Gitea would do what a caller hardly means: a new webhook is active,
 a new deploy key or token may only read.
@@ -150,8 +151,6 @@ gitea_read(operation="IssueListLabels", params={"owner": "alice", "repo": "x", "
   default of 20 items.
 - An answer that says more than its list, such as that of `GetTree`, keeps its fields and gets `next`
   beside them. `RepoGetCombinedStatusByRef` takes no `page`: its `state` covers all statuses.
-- `RepoGetFileContentsPost` and `RepoGetFileContents` always answer with `items`; `next` has the
-  files that Gitea left out, by default those after 30 files or 100 MiB.
 - Gitea does not tell for certain where the timeline of an issue and the lists of starred
   repositories end. The descriptions of these operations say what may be missing.
 - Lists of repositories, issues, commits, runs and the like have short rows; `brief` = false returns
@@ -180,6 +179,7 @@ The content of these files does not pass through the context of the agent:
 | Attachment of a release | `RepoCreateReleaseAttachment` | `RepoDownloadReleaseAttachment` |
 | Avatar, at most 1 MiB | `UserUpdateAvatar`, `OrgUpdateAvatar`, `RepoUpdateAvatar` | |
 | File in git or LFS | | `RepoGetRawFileOrLFS` |
+| Blob of git, by its SHA alone | | `GetBlob` |
 | Archive of a repository | | `RepoGetArchive` |
 | Artifact of a workflow run | | `DownloadArtifact` |
 
@@ -194,8 +194,11 @@ gitea_read(operation="RepoGetRawFileOrLFS", params={"owner": "alice", "repo": "x
 A host behind a gateway passes files by links, if it [says where they are](https://github.com/nikitatsym/mcp-plinth#hosting-files).
 `help` with a `search` and `schema` tell what to pass in either case.
 
-- Files are streamed, so their size does not matter for the memory of the server. An avatar is the
-  exception: Gitea takes it only as base64 inside JSON.
+- What the other operations answer about files of a repository, after a commit too, is without their
+  content. The `sha` is there: a change of a file needs it.
+- Files are streamed, so their size does not matter for the memory of the server. An avatar and a blob
+  are the exceptions, which Gitea passes only as base64 inside JSON; it gives out a blob of at most
+  10 MiB by default.
 - The token goes only to `GITEA_URL`. A storage that Gitea redirects to gets the request without it,
   and an attachment is fetched from `GITEA_URL` even if its `browser_download_url` names another host.
 - If Gitea or its storage refuses, answers with a page or breaks off, the call fails and leaves no file.
@@ -205,7 +208,8 @@ A host behind a gateway passes files by links, if it [says where they are](https
 A call that fails is refused or crashes:
 
 - A refusal is a message that says what is wrong: with the params, or an HTTP error of Gitea, or that
-  Gitea does not answer.
+  Gitea does not answer. After an HTTP error `IssueEditIssue` may have changed a part of the issue
+  already; the message says so.
 - A crash is a bug, a wrong setup or an answer of Gitea that the server cannot read. The agent gets
   the traceback, without credentials. The log has it too, and so has GlitchTip or Sentry if a DSN is
   set: at most one event a minute for each operation and type of error.
@@ -237,7 +241,8 @@ three files in `codegen/`:
 - `swagger.v1.json` - the spec of the pinned Gitea image;
 - `amendments.toml` - where the spec is wrong or silent: required inputs, closed lists, rules between
   inputs, with the reasons;
-- `operations.toml` - which operations exist, their groups and closed inputs.
+- `operations.toml` - which operations exist, their groups, and the inputs and endpoints that are closed,
+  with the reasons.
 
 A form of the spec that the generator does not know stops it with the name of the place. The tests read
 the spec with code of their own, `tests/spec.py`, and stop in the same way. Every endpoint needs an entry in

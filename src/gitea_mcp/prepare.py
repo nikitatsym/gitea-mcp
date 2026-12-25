@@ -36,17 +36,19 @@ def validate_brief(body: str | None) -> None:
         )
 
 
-def files_answer(found: list, values: dict) -> dict:
-    """What Gitea has read of `values["files"]`, and the params to get the rest.
-
-    It stops at a number of files or a size without telling, but keeps the order and answers null
-    for a file it cannot read, so the length of the answer tells where it stopped.
-    """
-    rest = values.get("files", [])[len(found):]
-    return {"items": found} | ({"next": values | {"files": rest}} if rest else {})
-
-
 # ── Slim functions ───────────────────────────────────────────────────────────
+
+
+def slim_entries(data):
+    """Leave the content of files out of the entries of a repository, wherever `data` holds them."""
+    if isinstance(data, list):
+        return [slim_entries(item) for item in data]
+    if not isinstance(data, dict):
+        return data
+    # Only an entry has an encoding; `content` is also the name of the entry in the answer to a commit.
+    if "encoding" in data:
+        return {key: value for key, value in data.items() if key not in ("content", "encoding")}
+    return {key: slim_entries(value) for key, value in data.items()}
 
 
 def _repo_of(row: dict) -> dict:

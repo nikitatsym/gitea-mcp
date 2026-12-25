@@ -7,6 +7,7 @@ apart from it.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import random
 import shutil
@@ -35,6 +36,7 @@ from conftest import (
     TESTS_DIR,
     AgentSimulator,
     agent_session,
+    file_text,
     in_container,
     sql,
 )
@@ -260,6 +262,73 @@ def test_a_file_of_a_repository(
     answer = caller.agent.op(READ, "RepoGetRawFileOrLFS", **REPO, filepath=filepath, ref="main")
 
     _same(caller, answer, tmp_path / "back", committed[filepath], filepath.rpartition("/")[2])
+
+
+def test_no_answer_has_the_content_of_a_file(agent: AgentSimulator, committed: dict[str, bytes]) -> None:
+    """The metadata suffice to change the file, and its content comes as a file."""
+    path, old, new = "dir/text", "the 1st content", "the 2nd content"
+    secrets = [text for content in (old, new) for text in (content, base64.b64encode(content.encode()).decode())]
+
+    def call(group: str, operation: str, **params: Any) -> Any:
+        answer = agent.op(group, operation, **REPO, **params)
+        told = json.dumps(answer)
+        assert not [secret for secret in ('"encoding"', *secrets) if secret in told], operation
+        return answer
+
+    created = call(WRITE, "RepoCreateFile", filepath=path, content=old)["content"]
+    entry = call(READ, "RepoGetContents", filepath=path)
+    assert (entry["name"], entry["path"], entry["type"], entry["size"]) == ("text", path, "file", len(old))
+    everything = "lfs_metadata,commit_metadata,commit_message"
+    extended = call(READ, "RepoGetContentsExt", filepath=path, includes=everything)["file_contents"]
+    listed = next(row for row in call(READ, "RepoGetDirContents", filepath="dir") if row["path"] == path)
+    call(READ, "RepoGetContentsList")
+    call(READ, "RepoGetContentsExt")
+    assert {row["sha"] for row in (created, entry, extended, listed)} == {entry["sha"]}
+    with pytest.raises(ToolError, match="^includes: file_content is not taken"):
+        agent.op(READ, "RepoGetContentsExt", **REPO, filepath=path, includes="file_content")
+
+    updated = call(WRITE, "RepoUpdateFile", filepath=path, content=new, sha=entry["sha"])["content"]
+    assert updated["sha"] == call(READ, "RepoGetContents", filepath=path)["sha"] != entry["sha"]
+    assert file_text(agent, **REPO, filepath=path) == new
+
+    change = {"files": [{"operation": "update", "path": path, "content": old, "sha": updated["sha"]}]}
+    for group, operation, branches in [
+        (WRITE, "RepoChangeFiles", {"new_branch": "changed"}),
+        (DELETE, "RepoChangeAndDeleteFiles", {"new_branch": "changed-too"}),
+        ("gitea_execute", "RepoForcePushFiles", {"branch": "main", "new_branch": "changed"}),
+    ]:
+        (changed,) = call(group, operation, **change, **branches)["files"]
+        assert (changed["path"], changed["sha"]) == (path, entry["sha"])
+
+
+def test_what_is_not_a_plain_file_keeps_what_it_leads_to(agent: AgentSimulator, committed: dict[str, bytes]) -> None:
+    link = "diff --git a/link b/link\nnew file mode 120000\n--- /dev/null\n+++ b/link\n@@ -0,0 +1 @@\n+dir/small.bin\n\\ No newline at end of file\n"
+    agent.op(WRITE, "RepoApplyDiffPatch", **REPO, content=link)
+    large = committed["dir/large.bin"]
+    in_lfs = (sha256(large).hexdigest(), len(large))
+
+    for operation, params in [("RepoGetContents", {}), ("RepoGetContentsExt", {"includes": "lfs_metadata"})]:
+        entries = [agent.op(READ, operation, **REPO, filepath=path, **params) for path in ("link", "dir/large.bin")]
+        symlink, pointer = (entry.get("file_contents", entry) for entry in entries)
+        assert (symlink["type"], symlink["target"]) == ("symlink", "dir/small.bin")
+        assert (pointer["lfs_oid"], pointer["lfs_size"]) == in_lfs
+
+
+def test_a_blob_without_a_path(caller: Caller, tmp_path: Path) -> None:
+    """Only its SHA leads to it, so no other operation gets it."""
+    git = ("git", "-C", f"/data/git/repositories/{ADMIN_USER}/{REPO['repo']}.git")
+    key, large = (
+        in_container(*git, "hash-object", "-w", "--stdin", stdin=text).strip() for text in ("a key\n", "x" * (10 * MIB + 1))
+    )
+    in_container(*git, "update-ref", "refs/tags/key", key)
+
+    (ref,) = caller.agent.op(READ, "RepoListGitRefs", **REPO, ref="tags/key")
+    assert (ref["object"]["type"], ref["object"]["sha"]) == ("blob", key)
+    with pytest.raises(ToolError, match="^API 404 "):
+        caller.agent.op(READ, "RepoGetRawFileOrLFS", **REPO, filepath="key", ref="key")
+    _same(caller, caller.agent.op(READ, "GetBlob", **REPO, sha=key), tmp_path / "back", b"a key\n", key)
+    with pytest.raises(ToolError, match=f"^the blob has {10 * MIB + 1} bytes, more than Gitea gives out"):
+        caller.agent.op(READ, "GetBlob", **REPO, sha=large)
 
 
 def test_an_archive(caller: Caller, committed: dict[str, bytes], tmp_path: Path) -> None:

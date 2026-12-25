@@ -25,6 +25,14 @@ BUILT_IN = dict.fromkeys(
     ("enable_time_tracker", "allow_only_contributors_to_track_time", "enable_issue_dependencies"), True
 )
 WRITE, EXECUTE, DELETE, ADMIN = "gitea_write", "gitea_execute", "gitea_delete", "gitea_admin_write"
+RULE, NEW_RULE = REPO | {"name": "main"}, REPO | {"rule_name": "main"}
+# What is on in a branch protection only together with another input.
+SWITCHED_BY = {
+    "enable_push_whitelist": "enable_push",
+    "push_whitelist_deploy_keys": "enable_push_whitelist",
+    "enable_force_push_allowlist": "enable_force_push",
+    "force_push_allowlist_deploy_keys": "enable_force_push_allowlist",
+}
 
 
 def _files(**file: Any) -> dict[str, Any]:
@@ -185,6 +193,23 @@ REFUSED_IN_ADMIN = [
         {"id": 1, "name": "n", "redirect_uris": [], "confidential_client": True, "skip_secondary_authorization": True},
         "redirect_uris - must not be empty: ",
     ),
+    # A restriction of a branch that would stay as it is.
+    *(
+        (operation, rule | given | {name: True}, f"{name} is taken only if {other} is true in the same call")
+        for operation, rule in (("RepoEditBranchProtection", RULE), ("RepoCreateBranchProtection", NEW_RULE))
+        for name, other in SWITCHED_BY.items()
+        for given in ({}, {other: False})
+    ),
+    *(
+        ("RepoEditBranchProtection", RULE | {name: False}, f"{name} is taken only if {other} is given")
+        for name, other in SWITCHED_BY.items()
+    ),
+    ("RepoCreateBranchProtection", NEW_RULE | {"enable_force_push": True}, "enable_force_push is taken only if enable_push is true in the same call"),
+    *(
+        (operation, rule | {f"bypass_allowlist_{who}": ["x"]}, f"bypass_allowlist_{who} is taken only if enable_bypass_allowlist is true in the same call")
+        for operation, rule in (("RepoEditBranchProtection", RULE), ("RepoCreateBranchProtection", NEW_RULE))
+        for who in ("usernames", "teams")
+    ),
 ]
 
 REFUSED = [
@@ -252,6 +277,31 @@ def test_what_gitea_would_skip_is_refused(offline, group, operation, params, why
     assert why in str(refusal.value)
 
 
+ALL_ON = dict.fromkeys(("enable_push", "enable_force_push", *SWITCHED_BY, "enable_bypass_allowlist"), True)
+
+
+@pytest.mark.parametrize(
+    ("operation", "params"),
+    [
+        ("RepoEditBranchProtection", RULE | {"enable_push": True, "enable_push_whitelist": True}),
+        ("RepoEditBranchProtection", RULE | {"enable_push": True, "enable_push_whitelist": False}),
+        # A rule as it was read, with everything off.
+        ("RepoEditBranchProtection", RULE | dict.fromkeys(ALL_ON, False) | {"bypass_allowlist_usernames": []}),
+        ("RepoEditBranchProtection", RULE | ALL_ON | {"bypass_allowlist_usernames": ["x"]}),
+        ("RepoEditBranchProtection", RULE | {"enable_force_push": True}),
+        ("RepoCreateBranchProtection", NEW_RULE | ALL_ON | {"bypass_allowlist_teams": ["x"]}),
+        ("RepoCreateBranchProtection", NEW_RULE | dict.fromkeys(SWITCHED_BY, False) | {"enable_force_push": False}),
+    ],
+)
+def test_what_gitea_does_as_asked_is_not_refused(operation: str, params: dict[str, Any]) -> None:
+    gitea = Gitea()
+
+    assert gitea.call(ADMIN, operation, **params) is None
+    (request,) = gitea.requests
+    in_path = {"owner", "repo", "name"}
+    assert json.loads(request.content) == {name: value for name, value in params.items() if name not in in_path}
+
+
 @pytest.mark.parametrize(
     ("switch", "name", "whole"),
     [
@@ -279,6 +329,7 @@ def test_an_object_that_gitea_replaces_is_needed_whole(offline: AgentSimulator, 
         ("gitea_read", "IssueListIssues", REPO | {"milestones": ""}, "milestones - must not be empty: "),
         ("gitea_read", "IssueSearchIssues", {"labels": ""}, "labels - must not be empty: "),
         ("gitea_read", "IssueSearchIssues", {"milestones": ""}, "milestones - must not be empty: "),
+        ("gitea_read", "RepoGetContentsExt", REPO | {"includes": "lfs_metadata,file_content"}, "includes: file_content is not taken, "),
     ],
 )
 def test_the_same_in_other_groups(offline: AgentSimulator, group, operation, params, why) -> None:
