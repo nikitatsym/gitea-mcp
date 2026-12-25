@@ -89,7 +89,7 @@ class OnDisk:
 
 
 class ByLinks:
-    """The server and the files are behind a gateway, in two processes that share a directory."""
+    """The server is behind a gateway, in a host that also serves the files."""
 
     def __init__(self, agent: AgentSimulator) -> None:
         self.agent = agent
@@ -117,15 +117,15 @@ def _free_port() -> int:
 
 
 @contextmanager
-def _process(role: str, directory: Path, files_url: str, port: int) -> Iterator[None]:
-    command = [sys.executable, str(TESTS_DIR / "file_host.py"), role, str(directory), files_url, str(port)]
+def _host(directory: Path, port: int) -> Iterator[None]:
+    command = [sys.executable, str(TESTS_DIR / "file_host.py"), str(directory), str(port)]
     process = subprocess.Popen(command, env=os.environ | TEST_GITEA)
     try:
         deadline = time.monotonic() + 30
         with socket.socket() as probe:
             while probe.connect_ex(("127.0.0.1", port)):
-                assert process.poll() is None, f"{role} has exited"
-                assert time.monotonic() < deadline, f"{role} does not listen"
+                assert process.poll() is None, "the host has exited"
+                assert time.monotonic() < deadline, "the host does not listen"
                 time.sleep(0.05)
         yield
     finally:
@@ -142,10 +142,8 @@ def caller(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFact
             client = stack.enter_context(portal.wrap_async_context_manager(Client(process)))
             yield OnDisk(AgentSimulator(portal, Session(client)))
             return
-        directory, files_port, port = tmp_path_factory.mktemp("links"), _free_port(), _free_port()
-        files_url = f"http://127.0.0.1:{files_port}"
-        stack.enter_context(_process("files", directory, files_url, files_port))
-        stack.enter_context(_process("mcp", directory, files_url, port))
+        port = _free_port()
+        stack.enter_context(_host(tmp_path_factory.mktemp("links"), port))
         client = stack.enter_context(
             portal.wrap_async_context_manager(Client(f"http://127.0.0.1:{port}/mcp"))
         )

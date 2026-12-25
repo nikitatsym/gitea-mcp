@@ -45,7 +45,7 @@ Or use the interactive **[Setup Page](https://nikitatsym.github.io/gitea-mcp/)**
 
 ### HTTP
 
-`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. No authentication: put a gateway in front. The operations with [files](#files) do not work in this mode.
+`gitea-mcp --http` serves streamable HTTP at `http://127.0.0.1:8000/mcp` (`--host`, `--port`) instead of stdio, same environment variables. Only programs on this machine can use it, unless `MCP_BEARER_TOKEN` is set: then every request needs `Authorization: Bearer <token>`, and `--host` may be any address. For access from another machine use HTTPS, for example from a reverse proxy. The operations with [files](#files) do not work in this mode.
 
 The package can also be imported: `mcp`, `Settings`, the client class, and `client_var` (a `ContextVar` the host sets per request) let one process serve several instances. Importing it does not turn on [crash reports](#errors): the host calls `mcp_plinth.report_crashes()` itself, once in each process.
 
