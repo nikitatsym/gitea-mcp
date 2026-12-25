@@ -127,6 +127,8 @@ def _read_schemas(schemas: list[tuple[str, Any]]) -> None:
             schemas += [(f"{where}.{name}", field) for name, field in schema["properties"].items()]
         else:
             _read("value", schema, where)
+            if schema.get("uniqueItems") and schema.get("type") != "string":
+                raise UnknownForm(f"{where}: uniqueItems of {schema.get('type')}")
             inner = ("items", "additionalProperties")
             schemas += [(f"{where}.{key}", schema[key]) for key in inner if key in schema]
 
@@ -144,7 +146,8 @@ def endpoints(spec: dict[str, Any]) -> dict[str, Endpoint]:
             for parameter in raw.get("parameters", []):
                 named = f"{where} {parameter.get('name')}"
                 _read("body" if parameter.get("in") == "body" else "input", parameter, named)
-                schemas += [(named, parameter["schema"])] if "schema" in parameter else []
+                inline = {key: parameter[key] for key in parameter.keys() & _SAYS["value"]}
+                schemas.append((named, parameter.get("schema", inline)))
             answers += [(f"{where} {code}", answer) for code, answer in raw["responses"].items()]
             _read_places(raw, where)
             endpoint = Endpoint(raw["operationId"], method.upper(), path, raw)

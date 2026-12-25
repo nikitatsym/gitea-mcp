@@ -110,7 +110,7 @@ ALL_OF = {"allOf": [{"$ref": "#/definitions/ThingOption"}]}
 EDIT = SPEC["paths"]["/things/{id}"]["post"]
 
 
-def _at(place: str, key: str, value: Any) -> dict[str, Any]:
+def _at(place: str, key: str | int, value: Any) -> dict[str, Any]:
     """SPEC with `key` set at the place; the place is a path of keys with | between them."""
     spec = copy.deepcopy(SPEC)
     node: Any = spec
@@ -119,6 +119,9 @@ def _at(place: str, key: str, value: Any) -> dict[str, Any]:
     node[key] = value
     return spec
 
+
+LIST = {"type": "array", "items": {"type": "string"}}
+LIST_IN_QUERY = LIST | {"name": "names", "in": "query", "collectionFormat": "multi"}
 
 UNKNOWN = {
     "allOf beside the fields": (_at("definitions|ThingOption", "allOf", ALL_OF["allOf"]), "ThingOption", "allOf"),
@@ -135,6 +138,17 @@ UNKNOWN = {
     "a limit of the items": (
         _at("definitions|ThingOption|properties", "note", {"type": "array", "items": {"type": "string", "maxLength": 1}}),
         r"ThingOption.note(\[\]|.items)", "maxLength",
+    ),
+    "a list without repetitions": (
+        _at("definitions|ThingOption|properties", "note", LIST | {"uniqueItems": True}), "ThingOption.note", "uniqueItems",
+    ),
+    "a list without repetitions in the query": (
+        _at("paths|/things/{id}|post|parameters", 1, LIST_IN_QUERY | {"uniqueItems": True}),
+        "POST /things/{id}.* names", "uniqueItems",
+    ),
+    "a limit of the items in the query": (
+        _at("paths|/things/{id}|post|parameters", 1, LIST_IN_QUERY | {"items": {"type": "string", "maxLength": 1}}),
+        r"POST /things/{id}.* names(\[\]|.items)", "maxLength",
     ),
     "a needed field that is not there": (_at("definitions|ThingOption", "required", ["id", "gone"]), "ThingOption", "gone"),
     "a needed field without any": (

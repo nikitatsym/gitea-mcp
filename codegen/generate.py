@@ -63,7 +63,7 @@ _USED |= {"additionalProperties", "x-deprecated"}
 _RULES = ("needed_if", "only_if", "on_if", "not_with")
 _AMENDED = {"x-nullable", "x-encoding", "x-items", "x-keys", "x-empty", "x-name", "x-every_key"}
 _AMENDED |= {"x-unless_public", "x-max_bytes", "x-default", "x-filled", "x-brief"} | {f"x-{key}" for key in _RULES}
-# Says nothing about the value; uniqueItems stands only on strings, where it means nothing.
+# Says nothing about the value. Of uniqueItems this is so for a string only, see _check_schema.
 _IGNORED = {"name", "in", "required", "x-go-name", "x-go-package", "x-go-enum-desc", "example"}
 _IGNORED |= {"uniqueItems"}
 
@@ -136,6 +136,8 @@ def _check_schema(schema: Any, where: str) -> None:
     if isinstance(schema, dict) and schema.keys() & {"$ref", "properties"}:
         kind = _REFERENCE if "$ref" in schema else _OBJECT
     _known(schema, kind, where)
+    if schema.get("uniqueItems") and schema.get("type") != "string":
+        raise Refused(f"{where}: unknown meaning of uniqueItems for the type {schema.get('type')!r}")
     fields = schema.get("properties", {})
     if lost := sorted(set(schema.get("required", ())) - fields.keys()):
         raise Refused(f"{where}: `required` names {lost}, which are not among the fields")
@@ -168,8 +170,8 @@ def check(spec: dict[str, Any]) -> None:
             for parameter in operation.get("parameters", []):
                 place = f"{where}: {parameter.get('name')}"
                 _known(parameter, _USED | _IGNORED | {"schema"}, place)
-                if "schema" in parameter:
-                    _check_schema(parameter["schema"], place)
+                inline = {key: value for key, value in parameter.items() if key != "required"}
+                _check_schema(parameter.get("schema", inline), place)
             for code, response in operation["responses"].items():
                 _check_response(response, f"{where}: {code}")
     for name, definition in spec["definitions"].items():
