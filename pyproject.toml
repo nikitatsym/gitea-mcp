@@ -40,4 +40,4 @@ markers = [
     "integration: requires a running Gitea instance (see scripts/bootstrap.py)",
 ]
 addopts = "-m 'not integration'"
-pythonpath = ["codegen"]
+pythonpath = ["codegen", "scripts"]

@@ -10,8 +10,9 @@ permissions:
   pages: write
   id-token: write
 
+# Releases go one after another. Only one run waits in a group, so a pull request has its own.
 concurrency:
-  group: pages
+  group: ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -78,22 +79,7 @@ jobs:
       - name: Generate PEP 503 index
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          PKG="gitea-mcp"
-          # gh release create returns before the API reflects the new asset — poll until it appears
-          for i in 1 2 3 4 5; do
-            gh api repos/${{ github.repository }}/releases --paginate \
-              -q '.[].assets[].browser_download_url' | grep -q "${VERSION}" && break
-            sleep 3
-          done
-          mkdir -p _site/simple/${PKG}
-          echo "<!DOCTYPE html><html><body>" > _site/simple/${PKG}/index.html
-          gh api repos/${{ github.repository }}/releases --paginate -q '.[].assets[].browser_download_url' | while read URL; do
-            FNAME=$(basename "$URL")
-            echo "<a href=\"${URL}\">${FNAME}</a><br>" >> _site/simple/${PKG}/index.html
-          done
-          echo "</body></html>" >> _site/simple/${PKG}/index.html
+        run: python3 scripts/build_index.py dist/*.whl _site/simple/gitea-mcp
 
       - name: Copy docs
         run: cp docs/index.html _site/
