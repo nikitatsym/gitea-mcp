@@ -208,8 +208,8 @@ A host behind a gateway passes files by links, if it [says where they are](https
 A call that fails is refused or crashes:
 
 - A refusal is a message that says what is wrong: with the params, or an HTTP error of Gitea, or that
-  Gitea does not answer. After an HTTP error `IssueEditIssue` may have changed a part of the issue
-  already; the message says so.
+  Gitea does not answer. After an HTTP error `IssueEditIssue` or `RepoEditPullRequest` may have changed
+  a part of the issue or the pull request already; the message says so.
 - A crash is a bug, a wrong setup or an answer of Gitea that the server cannot read. The agent gets
   the traceback, without credentials. The log has it too, and so has GlitchTip or Sentry if a DSN is
   set: at most one event a minute for each operation and type of error.

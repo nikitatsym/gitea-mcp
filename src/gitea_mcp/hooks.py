@@ -48,6 +48,8 @@ LOGIN: dict[str, Login] = {}
 AFTER_ERROR = {
     "IssueEditIssue": "Gitea may have applied a part of this change before the error, such as the title "
     "or the state. Read the issue again with IssueGetIssue before the next edit.",
+    "RepoEditPullRequest": "Gitea may have applied a part of this change before the error, such as the title "
+    "or the state. Read the pull request again with RepoGetPullRequest before the next edit.",
 }
 """What to add to an error that Gitea answers the request with."""
 

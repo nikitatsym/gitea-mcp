@@ -122,6 +122,20 @@ def test_an_edit_that_gitea_breaks_off_says_that_a_part_may_be_done(agent: Agent
     assert _state(agent, issue) == before | applied
 
 
+def test_an_edit_of_a_pull_request_that_gitea_breaks_off_says_so_too(agent: AgentSimulator) -> None:
+    agent.op(WRITE, "RepoCreateFile", **REPO, filepath="new", content="x", new_branch="work")
+    made = agent.op(WRITE, "RepoCreatePullRequest", **REPO, title="old", head="work", base="main", body=BODY)
+    pull = REPO | {"index": made["number"]}
+
+    with pytest.raises(ToolError, match="^API 404 PATCH ") as refusal:
+        agent.op(WRITE, "RepoEditPullRequest", **pull, title="new", state="closed", base="missing")
+
+    found = agent.op(READ, "RepoGetPullRequest", **pull)
+    assert (found["title"], found["state"], found["base"]["ref"]) == ("new", "closed", "main")
+    assert PARTLY in str(refusal.value)
+    assert "Read the pull request again with RepoGetPullRequest" in str(refusal.value)
+
+
 def test_what_a_stranger_may_not_set_is_left_out(agent: AgentSimulator, full: dict[str, Any]) -> None:
     """As the descriptions say: Gitea answers with success."""
     name, password = f"{NAME}-user", "Issues-12345"
