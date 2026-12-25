@@ -17,8 +17,7 @@ from pydantic_core import to_jsonable_python
 from .client import End, GiteaClient
 from .core import server
 
-# Gitea answers only when it has stored the whole file or packed the whole archive. A gateway drops a
-# call after 10 minutes.
+# Gitea may stay silent while it packs an archive; a gateway drops a call after 10 minutes.
 _FILE_TIMEOUT = httpx2.Timeout(30.0, read=540.0)
 
 

@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""gitea-mcp dev script: lint / test / e2e / check / generate / spec (dev-script spec).
+"""One entry point for the checks, locally and in CI.
 
-One entry point for the same checks locally and in CI; `check` = lint +
-test and is what the pre-commit hook and CI run. e2e boots the dockerized
-Gitea from tests/docker-compose.yml (digest-pinned image, no pull when it
-is already local) and leaves it running for the next iteration; tear down
-with `npm run gitea:down`.
+e2e leaves Gitea running for reuse. Stop it with `npm run gitea:down`.
 """
 
 from __future__ import annotations
@@ -26,13 +22,11 @@ def _run(cmd: list[str]) -> int:
 
 
 def _aggregate(codes: list[int]) -> int:
+    """The first failure of checks that have all run, so that one does not hide another."""
     return next((c for c in codes if c != 0), 0)
 
 
 def lint() -> int:
-    # Run both so one failing linter never hides the other's findings.
-    # ruff is version-pinned via the dev group (a floating linter is a
-    # drifting gate); tackbox tracks @latest per its consumer contract.
     return _aggregate(
         [
             _run(["uv", "run", "ruff", "check", "."]),
@@ -50,8 +44,6 @@ def _gitea_up() -> int:
 
 
 def e2e() -> int:
-    # The integration marker is this repo's e2e surface: the suite drives the
-    # MCP tools against a real Gitea end to end.
     code = _gitea_up()
     if code:
         return code
@@ -82,7 +74,6 @@ def spec() -> int:
 
 
 def install_hook() -> int:
-    """Point git at the repo's tracked pre-commit hook. Idempotent."""
     if (_ROOT / ".githooks" / "pre-commit").exists():
         return _run(["git", "config", "core.hooksPath", ".githooks"])
     print("no tracked hook: expected .githooks/pre-commit", file=sys.stderr)
@@ -110,7 +101,6 @@ def _hook_hint() -> None:
 
 def check() -> int:
     _hook_hint()
-    # Run both so one failing gate never hides the other; aggregate non-zero.
     return _aggregate([lint(), test()])
 
 

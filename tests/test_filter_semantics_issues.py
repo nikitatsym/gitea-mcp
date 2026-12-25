@@ -1,19 +1,6 @@
-"""Semantic tests for the issue and issue-comment list filters.
+"""The filters of issues and their comments.
 
-The check of requests in conftest.py guards the filter NAMES: Gitea silently
-ignores query params it does not know, so a misspelled one still answers 200
-with the filter never applied. This module guards the other half - that each
-filter actually changes the result the way its documentation claims.
-
-Every test is two-sided, like test_63/test_64 in test_integration.py: the
-matching object is in the filtered result, a non-matching object is not, and
-both are in the unfiltered baseline. A filter that drops everything, or
-nothing, fails instead of passing on a one-sided positive check.
-
-The fixture builds its own prefixed repo and org and deletes them again, and
-every assertion names this module's own objects (issue numbers, titles,
-comment ids) - never a global count, because other suites run against the
-same instance at the same time.
+Gitea ignores unknown filters, so check both matching and non-matching rows.
 """
 
 from __future__ import annotations
@@ -69,11 +56,7 @@ class World:
 
 
 def _drop_leftovers(agent: AgentSimulator) -> None:
-    """Delete what an aborted earlier run left behind, or creation would 409.
-
-    Existence is read first instead of deleting and ignoring a 404, so no error
-    is ever swallowed. Only this module's own prefixed names are touched.
-    """
+    """Delete what an aborted earlier run left behind, or creation would 409."""
     own_repos = {
         repo["full_name"] for repo in agent.op("gitea_read", "UserListRepos", username=ADMIN_USER)
     }
@@ -89,7 +72,6 @@ def _drop_leftovers(agent: AgentSimulator) -> None:
 
 
 def _issue_numbers(agent: AgentSimulator, **params: Any) -> set[int]:
-    """Issue numbers IssueListIssues returns for our repo under these filters."""
     return {
         issue["number"]
         for issue in agent.op(
@@ -99,24 +81,13 @@ def _issue_numbers(agent: AgentSimulator, **params: Any) -> set[int]:
 
 
 def _search_titles(agent: AgentSimulator, **params: Any) -> set[str]:
-    """Titles search_issues returns under these filters.
-
-    Search is cross-repo and issue numbers are per-repo indexes, so a number
-    from another suite's repo could collide with ours. Titles carry this
-    module's marker and identify our objects unambiguously.
-    """
+    """Titles, because the search covers all repositories, and a number may come from another one."""
     found = agent.op("gitea_read", "IssueSearchIssues", limit=50, **params)["items"]
     return {issue["title"] for issue in found}
 
 
 def _await_search_index(agent: AgentSimulator) -> None:
-    """Block until every fixture title is searchable.
-
-    Gitea's default issue indexer is bleve, fed by an async queue: an issue that
-    list_issues already returns (a plain DB query) can still be missing from
-    search_issues for a moment. Without this wait the search tests would fail on
-    indexing latency rather than on filter semantics.
-    """
+    """IssueSearchIssues uses an asynchronously updated index."""
     expected = {OPEN_TITLE, CLOSED_TITLE, PR_TITLE, ORG_TITLE}
     deadline = time.monotonic() + SEARCH_INDEX_TIMEOUT
     indexed: set[str] = set()
@@ -132,7 +103,6 @@ def _await_search_index(agent: AgentSimulator) -> None:
 
 
 def _comment_ids(agent: AgentSimulator, **params: Any) -> set[int]:
-    """Comment ids list_repo_issue_comments returns for our repo."""
     return {
         comment["id"]
         for comment in agent.op(
@@ -148,12 +118,7 @@ def _assert_two_sided(
     kept: Any,
     dropped: Any,
 ) -> None:
-    """Assert the filter keeps `kept` and drops `dropped`, both present unfiltered.
-
-    The baseline half is what makes the check two-sided: without it a filter
-    that returns everything, or nothing, would still satisfy one of the two
-    membership assertions.
-    """
+    """Assert the filter keeps `kept` and drops `dropped`, both present unfiltered."""
     assert kept in baseline, f"{what}: {kept!r} missing from the unfiltered baseline"
     assert dropped in baseline, (
         f"{what}: {dropped!r} missing from the unfiltered baseline"
@@ -164,12 +129,6 @@ def _assert_two_sided(
 
 @pytest.fixture(scope="class")
 def world(agent: AgentSimulator) -> Iterator[World]:
-    """Build the repo, org, issues, label, PR and timed comments; drop them after.
-
-    Everything is created through the agent under this module's own prefix, so
-    parallel suites on the same instance never see it, and the teardown leaves
-    the instance as it found it.
-    """
     _drop_leftovers(agent)
     agent.op(
         "gitea_write", "CreateCurrentUserRepo",
@@ -301,26 +260,18 @@ def world(agent: AgentSimulator) -> Iterator[World]:
 
 @pytest.mark.usefixtures("world")
 class TestIssueFilterSemantics:
-    """Every filter here must change the result, not merely be accepted.
-
-    One class, so the class-scoped fixture builds its repo, org, issues, PR and
-    comments exactly once for the whole file.
-    """
-
-    # ── list_issues ───────────────────────────────────────────
-
     def test_list_issues_state(self, agent: AgentSimulator, world: World) -> None:
         """state=open keeps the open issue and drops the closed one, and back."""
         baseline = _issue_numbers(agent, state="all")
         _assert_two_sided(
-            "list_issues state=open",
+            "IssueListIssues state=open",
             baseline,
             _issue_numbers(agent, state="open"),
             world.open_index,
             world.closed_index,
         )
         _assert_two_sided(
-            "list_issues state=closed",
+            "IssueListIssues state=closed",
             baseline,
             _issue_numbers(agent, state="closed"),
             world.closed_index,
@@ -330,7 +281,7 @@ class TestIssueFilterSemantics:
     def test_list_issues_labels(self, agent: AgentSimulator, world: World) -> None:
         """labels takes label NAMES: the unlabeled issue must drop out."""
         _assert_two_sided(
-            f"list_issues labels={LABEL}",
+            f"IssueListIssues labels={LABEL}",
             _issue_numbers(agent, state="all"),
             _issue_numbers(agent, state="all", labels=LABEL),
             world.open_index,
@@ -341,30 +292,23 @@ class TestIssueFilterSemantics:
         """type splits issues from PRs; unfiltered the endpoint returns both."""
         baseline = _issue_numbers(agent, state="all")
         _assert_two_sided(
-            "list_issues type=issues",
+            "IssueListIssues type=issues",
             baseline,
             _issue_numbers(agent, state="all", type="issues"),
             world.open_index,
             world.pr_index,
         )
         _assert_two_sided(
-            "list_issues type=pulls",
+            "IssueListIssues type=pulls",
             baseline,
             _issue_numbers(agent, state="all", type="pulls"),
             world.pr_index,
             world.open_index,
         )
 
-    # ── search_issues (asserted on titles: search is cross-repo) ──
-
     def test_search_issues_query(self, agent: AgentSimulator) -> None:
-        """q matches title text.
-
-        q is required, so the baseline is the marker every fixture title shares;
-        the needle query then keeps only the one title that carries it.
-        """
         _assert_two_sided(
-            f"search_issues q={NEEDLE}",
+            f"IssueSearchIssues q={NEEDLE}",
             _search_titles(agent, q=MARKER, state="all"),
             _search_titles(agent, q=NEEDLE, state="all"),
             OPEN_TITLE,
@@ -372,23 +316,16 @@ class TestIssueFilterSemantics:
         )
 
     def test_search_issues_owner(self, agent: AgentSimulator) -> None:
-        """owner scopes the cross-repo search to one repo owner.
-
-        Two-sided across two owners rather than one: the user's issue and the
-        fixture org's issue both match the shared marker, and each owner filter
-        must keep its own and drop the other's. Both owners are this module's
-        own objects, so nothing outside the prefix is created or asserted on.
-        """
         baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
-            f"search_issues owner={ADMIN_USER}",
+            f"IssueSearchIssues owner={ADMIN_USER}",
             baseline,
             _search_titles(agent, q=MARKER, state="all", owner=ADMIN_USER),
             OPEN_TITLE,
             ORG_TITLE,
         )
         _assert_two_sided(
-            f"search_issues owner={ORG}",
+            f"IssueSearchIssues owner={ORG}",
             baseline,
             _search_titles(agent, q=MARKER, state="all", owner=ORG),
             ORG_TITLE,
@@ -399,14 +336,14 @@ class TestIssueFilterSemantics:
         """state=open keeps the open issue and drops the closed one, and back."""
         baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
-            "search_issues state=open",
+            "IssueSearchIssues state=open",
             baseline,
             _search_titles(agent, q=MARKER, state="open"),
             OPEN_TITLE,
             CLOSED_TITLE,
         )
         _assert_two_sided(
-            "search_issues state=closed",
+            "IssueSearchIssues state=closed",
             baseline,
             _search_titles(agent, q=MARKER, state="closed"),
             CLOSED_TITLE,
@@ -416,7 +353,7 @@ class TestIssueFilterSemantics:
     def test_search_issues_labels(self, agent: AgentSimulator) -> None:
         """labels takes label NAMES here too: the unlabeled issue must drop out."""
         _assert_two_sided(
-            f"search_issues labels={LABEL}",
+            f"IssueSearchIssues labels={LABEL}",
             _search_titles(agent, q=MARKER, state="all"),
             _search_titles(agent, q=MARKER, state="all", labels=LABEL),
             OPEN_TITLE,
@@ -427,28 +364,26 @@ class TestIssueFilterSemantics:
         """type splits issues from PRs; unfiltered the search returns both."""
         baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(
-            "search_issues type=issues",
+            "IssueSearchIssues type=issues",
             baseline,
             _search_titles(agent, q=MARKER, state="all", type="issues"),
             OPEN_TITLE,
             PR_TITLE,
         )
         _assert_two_sided(
-            "search_issues type=pulls",
+            "IssueSearchIssues type=pulls",
             baseline,
             _search_titles(agent, q=MARKER, state="all", type="pulls"),
             PR_TITLE,
             OPEN_TITLE,
         )
 
-    # ── list_repo_issue_comments ──────────────────────────────
-
     def test_repo_issue_comments_since(
         self, agent: AgentSimulator, world: World
     ) -> None:
         """since is inclusive at its own timestamp: the earlier comment drops out."""
         _assert_two_sided(
-            "list_repo_issue_comments since",
+            "IssueGetRepoComments since",
             _comment_ids(agent),
             _comment_ids(agent, since=world.late_updated_at),
             world.late_comment_id,
@@ -460,7 +395,7 @@ class TestIssueFilterSemantics:
     ) -> None:
         """before is inclusive at its own timestamp: the later comment drops out."""
         _assert_two_sided(
-            "list_repo_issue_comments before",
+            "IssueGetRepoComments before",
             _comment_ids(agent),
             _comment_ids(agent, before=world.early_updated_at),
             world.early_comment_id,

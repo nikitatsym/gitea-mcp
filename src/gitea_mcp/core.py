@@ -1,5 +1,3 @@
-"""The server and its groups; the modules that import this register operations in them."""
-
 from mcp_plinth import Server
 
 from .client import GiteaClient
@@ -15,7 +13,7 @@ operation='<OpName>', params={...} calls it; unknown and mistyped params are err
 server = Server("gitea", settings=Settings, client=GiteaClient)
 get_client = server.get_client
 
-# A group is the kind of action, not the HTTP verb. What a call may see and do, Gitea decides by the token.
+# A group is the kind of action, not the HTTP verb.
 gitea_read = server.group(
     "gitea_read",
     "Read from Gitea whatever the token of this server can see, private repositories too; changes nothing.\n\n"

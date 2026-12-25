@@ -1,4 +1,4 @@
-"""Shared response formatting and validation helpers."""
+"""The short forms of what Gitea answers."""
 
 import re
 from collections.abc import Collection
@@ -9,9 +9,6 @@ _BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
 def brief_of(body: str | None) -> str | None:
     found = _BRIEF_RE.search(body or "")
     return found.group(1).strip() if found else None
-
-
-# ── Slim functions ───────────────────────────────────────────────────────────
 
 
 def slim_entries(data):
@@ -31,7 +28,6 @@ def _repo_of(row: dict) -> dict:
 
 
 def _slim_issue(issue: dict, repo: bool) -> dict:
-    """Strip an issue/PR to essential fields for list views."""
     return (_repo_of(issue) if repo else {}) | {
         "number": issue.get("number"),
         "title": issue.get("title"),
@@ -44,14 +40,13 @@ def _slim_issue(issue: dict, repo: bool) -> dict:
 
 
 def slim_issues(data, repo: bool = False) -> list:
-    """Apply _slim_issue to a list of issues/PRs; `repo` adds the repository of each."""
+    """`repo` adds the repository of each."""
     if isinstance(data, list):
         return [_slim_issue(i, repo) for i in data]
     return data
 
 
 def _slim_repo(repo: dict) -> dict:
-    """Strip a repo to essential fields for list views."""
     return {
         "full_name": repo.get("full_name"),
         "description": repo.get("description"),
@@ -72,7 +67,6 @@ def slim_repos(data) -> list:
 
 
 def _slim_release(release: dict) -> dict:
-    """Strip a release to essential fields for list views."""
     keys = ("id", "tag_name", "name", "draft", "prerelease", "published_at")
     return {key: release.get(key) for key in keys}
 
@@ -84,7 +78,6 @@ def slim_releases(data) -> list:
 
 
 def _slim_notification(n: dict) -> dict:
-    """Strip a notification to essential fields."""
     return {
         "id": n.get("id"),
         "repo": n["repository"]["full_name"] if n.get("repository") else None,
@@ -103,7 +96,6 @@ def slim_notifications(data) -> list:
 
 
 def _slim_comment(c: dict) -> dict:
-    """Strip a comment to essential fields."""
     return {
         "id": c.get("id"),
         "user": c["user"]["login"] if c.get("user") else None,
@@ -120,7 +112,6 @@ def slim_comments(data) -> list:
 
 
 def _slim_commit(c: dict, asked: Collection[str]) -> dict:
-    """Strip a commit to essential fields and what the caller has asked for."""
     commit = c.get("commit", {})
     details = {
         "stat": ("stats", c.get("stats")),
@@ -143,7 +134,6 @@ def slim_commits(data, asked: Collection[str] = ()) -> list:
 
 
 def slim_workflow_run(run: dict, repo: bool = False) -> dict:
-    """Strip a workflow run to essential fields."""
     return (_repo_of(run) if repo else {}) | {
         "id": run.get("id"),
         "display_title": run.get("display_title"),
@@ -168,7 +158,6 @@ def slim_workflow_runs(data, repo: bool = False):
 
 
 def slim_job(job: dict, repo: bool = False) -> dict:
-    """Strip a workflow job to essential fields."""
     # A job does not name its repository, but its run_url leads through it.
     return ({"run_url": job.get("run_url")} if repo else {}) | {
         "id": job.get("id"),

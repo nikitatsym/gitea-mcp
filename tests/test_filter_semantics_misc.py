@@ -1,14 +1,6 @@
-"""Semantic tests for the misc list filters: PRs, milestones, notifications,
-packages, and the three keyword searches.
+"""The filters of pull requests, milestones, notifications and packages, and the keyword searches.
 
-Conformance tests guard param NAMES — Gitea silently ignores an unknown query
-param, so a typo there reads as "no filter" and every one-sided positive check
-still passes. These tests guard MEANING: a filter must keep the matching object
-AND drop a non-matching one that is provably visible without the filter.
-Toggles and orderings get the same treatment through their two states.
-
-Everything is created under the `fsem-misc-` prefix and asserted only against
-those objects, so this file can share one Gitea instance with other suites.
+Gitea ignores unknown filters, so check both matching and non-matching rows.
 """
 
 from __future__ import annotations
@@ -44,7 +36,7 @@ BETA_EMAIL = f"{BETA}@{EMAIL_DOMAIN}"
 
 PULLS_REPO = f"{PREFIX}-pulls"
 NOTIFY_REPO = f"{PREFIX}-notify"
-# Branch the notification PR is opened from — the third notification thread,
+# Branch the notification PR is opened from - the third notification thread,
 # and the one that makes subject-type two-sided against the two issue threads.
 NOTIFY_BRANCH = f"{PREFIX}-notify-source"
 TOPIC_MATCH = f"{PREFIX}-alpha-topic"
@@ -55,15 +47,7 @@ NPM_PACKAGE = f"{PREFIX}-npm"
 PACKAGE_VERSION = "1.0.0"
 
 
-# ── Raw-HTTP provisioning (outside the MCP surface, like conftest's uploader) ──
-
-
 def _api_post_as(token: str, path: str, payload: dict) -> dict:
-    """POST to /api/v1 as another user.
-
-    The MCP client is bound to one token, so acting as the second user has to
-    happen over raw HTTP — same precedent as conftest.upload_generic_package.
-    """
     r = httpx2.post(
         f"{TEST_GITEA['GITEA_URL']}/api/v1{path}",
         headers={"Authorization": f"token {token}"},
@@ -75,11 +59,6 @@ def _api_post_as(token: str, path: str, payload: dict) -> dict:
 
 
 def _upload_generic_package_as(token: str, owner: str, name: str) -> None:
-    """Publish a generic package into `owner`'s registry as the token's user.
-
-    Gitea's package upload endpoint lives outside /api/v1 and has no MCP op;
-    `list_packages` is what's under test here.
-    """
     r = httpx2.put(
         f"{TEST_GITEA['GITEA_URL']}/api/packages/{owner}/generic/"
         f"{name}/{PACKAGE_VERSION}/payload.txt",
@@ -148,9 +127,6 @@ def _upload_npm_package_as(token: str, owner: str, name: str) -> None:
     r.raise_for_status()
 
 
-# ── Shared assertions / readers ───────────────────────────────────────────────
-
-
 def _assert_filter(
     fetch: Callable[..., list],
     filters: dict,
@@ -159,13 +135,7 @@ def _assert_filter(
     drops,
     baseline: dict | None = None,
 ) -> None:
-    """Assert `filters` keeps `keeps`, drops `drops`, and that both are visible
-    without it.
-
-    The baseline call is what makes this two-sided: a filter Gitea ignores
-    returns everything (so `drops` would still be there) and a filter that
-    matches nothing returns an empty list (so `keeps` would be gone).
-    """
+    """Assert `filters` keeps `keeps` and drops `drops`, and that both are visible without it."""
     unfiltered = fetch(**(baseline or {}))
     assert keeps in unfiltered, f"baseline {baseline} is missing {keeps!r}: {unfiltered}"
     assert drops in unfiltered, f"baseline {baseline} is missing {drops!r}: {unfiltered}"
@@ -185,11 +155,7 @@ def _assert_state_split(fetch: Callable[..., list], opened, closed) -> None:
 def _assert_status_types_split(
     fetch: Callable[..., list], threads: _Notifications
 ) -> None:
-    """Assert each status-types value keeps its status and drops the other.
-
-    Gitea applies status-types only when `all` is falsy, so the baseline that
-    has to show both threads is the all=True call.
-    """
+    """Gitea applies status-types only when `all` is falsy, so all=True shows both threads."""
     both = {"all": True}
     _assert_filter(
         fetch,
@@ -319,9 +285,6 @@ def _repo_notifications(agent: AgentSimulator) -> list[dict]:
     )
 
 
-# ── Idempotent pre-clean (a crashed run must not block the next one) ──────────
-
-
 def _drop_user(agent: AgentSimulator, username: str) -> None:
     if any(u["login"] == username for u in agent.op("gitea_read", "UserSearch", q=username)):
         agent.op("gitea_admin_write", "AdminDeleteUser", username=username, purge=True)
@@ -331,9 +294,6 @@ def _drop_repo(agent: AgentSimulator, name: str) -> None:
     full_name = f"{ADMIN_USER}/{name}"
     if any(r["full_name"] == full_name for r in agent.op("gitea_read", "RepoSearch", q=name)):
         agent.op("gitea_delete", "RepoDelete", owner=ADMIN_USER, repo=name)
-
-
-# ── Fixtures ──────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture(scope="module")
@@ -371,8 +331,8 @@ class _Pulls:
     """PRs and their metadata in the pulls repo, in creation order."""
 
     match: int  # open, carries the milestone and the label
-    plain: int  # open, carries neither — the control for milestone/labels
-    closed: int  # closed — the control for state
+    plain: int  # open, carries neither - the control for milestone/labels
+    closed: int  # closed - the control for state
     milestone_open: str
     milestone_open_id: int
     milestone_closed: str
@@ -461,7 +421,7 @@ def pulls(agent: AgentSimulator) -> Iterator[_Pulls]:
     )
 
     # Detaching a topic (or dropping the repo) leaves the global topic row
-    # behind at repo_count=0 — Gitea has no API or cron that removes it. Left
+    # behind at repo_count=0 - Gitea has no API or cron that removes it. Left
     # as is: the instance is disposable and `npm run gitea:down` wipes it.
     agent.op("gitea_write", "RepoAddTopic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_MATCH)
     agent.op("gitea_write", "RepoAddTopic", owner=ADMIN_USER, repo=PULLS_REPO, topic=TOPIC_CONTROL)
@@ -490,7 +450,7 @@ class _Notifications:
 
     read: int  # issue thread, marked read
     unread: int  # issue thread, left unread
-    pull: int  # pull request thread — the subject-type control
+    pull: int  # pull request thread - the subject-type control
 
 
 @pytest.fixture(scope="module")
@@ -608,9 +568,6 @@ def packages(agent: AgentSimulator, alpha_token: str) -> Iterator[tuple[str, ...
     )
 
 
-# ── list_pull_requests ────────────────────────────────────────────────────────
-
-
 def test_list_pull_requests_state_selects_open_or_closed(
     agent: AgentSimulator, pulls: _Pulls
 ) -> None:
@@ -621,15 +578,7 @@ def test_list_pull_requests_state_selects_open_or_closed(
 def test_list_pull_requests_sort_reverses_ordering(
     agent: AgentSimulator, pulls: _Pulls
 ) -> None:
-    """sort=oldest turns the default ordering head to tail.
-
-    Gitea's sort enum has no "newest": the unsorted call already answers
-    newest-first, and an off-enum value would silently return that same default
-    order. Pinning the default explicitly is what makes sort=oldest provably a
-    reversal rather than a value the server threw away.
-
-    The repo holds only this file's PRs, so exact orderings are asserted.
-    """
+    """For an unknown sort Gitea silently answers in the default order, newest first."""
     ascending = sorted([pulls.match, pulls.plain, pulls.closed])
     assert _pr_numbers(agent, state="all", sort="oldest") == ascending
     assert _pr_numbers(agent, state="all") == ascending[::-1]
@@ -665,8 +614,8 @@ def test_list_pull_requests_labels_multiple_ids_match_any(
 ) -> None:
     """Multiple IDs go out as repeated labels= params and match ANY of them.
 
-    The matching PR carries only the first label, so all-of semantics — or the
-    comma-joined single value Gitea answers with a 500 — fails here.
+    The matching PR carries only the first label, so all-of semantics - or the
+    comma-joined single value Gitea answers with a 500 - fails here.
     """
     _assert_filter(
         partial(_pr_numbers, agent),
@@ -676,9 +625,6 @@ def test_list_pull_requests_labels_multiple_ids_match_any(
     )
 
 
-# ── list_milestones ───────────────────────────────────────────────────────────
-
-
 def test_list_milestones_state_selects_open_or_closed(
     agent: AgentSimulator, pulls: _Pulls
 ) -> None:
@@ -686,9 +632,6 @@ def test_list_milestones_state_selects_open_or_closed(
     _assert_state_split(
         partial(_milestone_titles, agent), pulls.milestone_open, pulls.milestone_closed
     )
-
-
-# ── list_notifications / list_repo_notifications ──────────────────────────────
 
 
 def test_list_notifications_all_includes_read_threads(
@@ -737,7 +680,7 @@ def test_list_notifications_subject_type_selects_issue_or_pull(
     """subject-type picks the notified object's kind; each value drops the other.
 
     Unlike status-types, Gitea applies subject-type even when `all` is set, so
-    all=True is carried into the filtered calls too — it keeps the baseline and
+    all=True is carried into the filtered calls too - it keeps the baseline and
     the filtered view differing in exactly one param.
     """
     fetch = partial(_note_ids, agent)
@@ -763,15 +706,12 @@ def test_list_notifications_status_types_pinned_excludes_unpinned(
 ) -> None:
     """No thread is pinned, so the pinned-only view must drop both of ours.
 
-    Pinning is a web-UI action with no API op, hence no "matching" side here —
+    Pinning is a web-UI action with no API op, hence no "matching" side here -
     what is testable is that the value is not ignored.
     """
     pinned = _note_ids(agent, status_types=["pinned"])
     assert notifications.read not in pinned, f"pinned view kept a read thread: {pinned}"
     assert notifications.unread not in pinned, f"pinned view kept an unread one: {pinned}"
-
-
-# ── list_packages ─────────────────────────────────────────────────────────────
 
 
 def test_list_packages_type_filters_by_registry(
@@ -787,9 +727,6 @@ def test_list_packages_type_filters_by_registry(
     for generic in packages:
         _assert_filter(fetch, {"type": "generic"}, keeps=generic, drops=NPM_PACKAGE)
     _assert_filter(fetch, {"type": "npm"}, keeps=NPM_PACKAGE, drops=packages[0])
-
-
-# ── search_users / search_topics / admin_search_emails ────────────────────────
 
 
 def test_search_users_query_matches_only_its_marker(
