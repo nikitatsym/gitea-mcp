@@ -163,6 +163,8 @@ def test_no_operation_leaves_it_to_the_caller_to_force() -> None:
     [
         (WRITE, "RepoUpdateTopics", REPO, ["topics"]),
         (WRITE, "IssueReplaceLabels", REPO | {"index": 1}, ["labels"]),
+        (WRITE, "IssueEditLabel", REPO | {"id": 1, "color": "#fff"}, ["is_archived"]),
+        (WRITE, "OrgEditLabel", {"org": "o", "id": 1, "color": "#fff"}, ["is_archived"]),
         (ADMIN, "RepoEditGitHook", REPO | {"id": "update"}, ["content"]),
         (WRITE, "UpdateRepoVariable", REPO | {"variablename": "V", "value": "s3cret"}, ["description"]),
         (WRITE, "UpdateOrgVariable", {"org": "o", "variablename": "V", "value": "s3cret"}, ["description"]),
@@ -260,6 +262,7 @@ REFUSED = [
     ("RepoEdit", REPO | {"default_branch": ""}, "default_branch - must not be empty: "),
     # Values of a closed list.
     ("RepoEdit", REPO | {"default_merge_style": "sqush"}, "default_merge_style - Input should be 'merge', "),
+    ("RepoEdit", REPO | {"default_update_style": "rebse", "name": "n"}, "default_update_style - Input should be 'merge' or 'rebase'"),
     ("RepoEdit", REPO | {"has_issues": True, "external_tracker": TRACKER | {"external_tracker_style": "x"}}, "external_tracker_style - Input should be 'numeric', "),
     ("NotifyReadList", {"status_types": ["unraed"]}, "status_types.0 - Input should be 'unread', 'read' or 'pinned'"),
     ("NotifyReadRepoList", REPO | {"status_types": ["unraed"]}, "status_types.0 - Input should be 'unread', 'read' or 'pinned'"),
@@ -279,6 +282,11 @@ REFUSED = [
     ("RepoEditPullRequest", REPO | {"index": 1, "title": ""}, "title - must not be empty: "),
     ("RepoEditPullRequest", REPO | {"index": 1, "base": ""}, "base - must not be empty: "),
     ("RepoEditPullRequest", REPO | {"index": 1, "milestone": 0}, "milestone - must not be 0: IssueEditIssue with milestone = 0"),
+    ("RepoEditPullRequest", REPO | {"index": 1, "state": "close"}, "state - Input should be 'open' or 'closed'"),
+    (
+        "RepoEditPullRequest", REPO | {"index": 1, "due_date": "2026-01-31T00:00:00Z", "unset_due_date": True},
+        "pass either due_date or unset_due_date, not both",
+    ),
     ("IssueEditMilestone", REPO | {"id": "1", "title": ""}, "title - must not be empty: "),
     ("IssueEditIssue", REPO | {"index": 1, "title": ""}, "title - must not be empty: "),
     ("UpdateRepoVariable", REPO | {"variablename": "V", "value": "1", "description": "", "name": ""}, "name - must not be empty: "),
@@ -396,6 +404,7 @@ class Gitea:
             f"{base}/milestones/4": MILESTONE,
             # The name of another milestone is this number.
             f"{base}/milestones/7": {"id": 4, "title": "7"},
+            "/api/v1/user": {"login": "Me", "email": "me@example.com"},
         } | found
         self.requests: list[httpx2.Request] = []
 
@@ -483,7 +492,12 @@ def test_no_labels_are_sent_as_an_empty_list_and_need_no_lookup(operation: str) 
 
 @pytest.mark.parametrize(("milestone", "known"), [(4, True), (5, False), (7, False), (-1, False)])
 @pytest.mark.parametrize(
-    ("operation", "params"), [("IssueCreateIssue", LABELLED["IssueCreateIssue"]), ("IssueEditIssue", {"index": 1})]
+    ("operation", "params"),
+    [
+        ("IssueCreateIssue", LABELLED["IssueCreateIssue"]),
+        ("IssueEditIssue", {"index": 1}),
+        ("RepoEditPullRequest", {"index": 1}),
+    ],
 )
 def test_an_issue_gets_a_milestone_of_its_repository_or_none(operation, params, milestone: int, known: bool) -> None:
     gitea = Gitea()
@@ -492,6 +506,43 @@ def test_an_issue_gets_a_milestone_of_its_repository_or_none(operation, params, 
 
     assert (error is None, len(gitea.requests)) == (known, known)
     assert known or error.startswith(f"milestone: me/proj has no milestone {milestone}, ")
+
+
+OF_A_USER = {"/api/v1/repos/me/proj": {"owner": {"type": "User"}}}
+
+
+@pytest.mark.parametrize(
+    ("operation", "found", "reviewers", "why"),
+    [
+        ("RepoCreatePullRequest", {}, {"reviewers": ["you", "ME"]}, "reviewers: ME is the user of the token, "),
+        ("RepoCreatePullRequest", {}, {"reviewers": ["me@example.com"]}, "reviewers: me@example.com is the user "),
+        ("RepoCreatePullRequest", {}, {"reviewers": ["you"], "team_reviewers": ["team"]}, None),
+        ("RepoCreatePullRequest", OF_A_USER, {"reviewers": ["you"], "team_reviewers": []}, None),
+        ("RepoCreatePullRequest", OF_A_USER, {"team_reviewers": ["team"]}, "team_reviewers: me/proj belongs to a user, "),
+        ("RepoCreatePullReviewRequests", OF_A_USER, {"team_reviewers": ["team"]}, "team_reviewers: me/proj belongs to a user, "),
+        # Gitea itself refuses the author here, and it may be somebody else than the user of the token.
+        ("RepoCreatePullReviewRequests", {}, {"reviewers": ["me"], "team_reviewers": ["team"]}, None),
+    ],
+)
+def test_a_reviewer_who_cannot_be_one_is_refused(operation, found, reviewers, why) -> None:
+    gitea = Gitea(**found)
+
+    error = gitea.call(WRITE, operation, **REPO, **LABELLED.get(operation, {"index": 1}), **reviewers)
+
+    assert error is None if why is None else error.startswith(why)
+    assert [json.loads(r.content).items() >= reviewers.items() for r in gitea.requests] == [True] * (why is None)
+
+
+def test_a_token_that_does_not_tell_its_user_gets_another_way_to_the_reviewers() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        return httpx2.Response(403, json={"message": "token does not have at least one of required scope(s)"})
+
+    with agent_session(mock_client(handler)) as agent, pytest.raises(ToolError) as refusal:
+        agent.op(WRITE, "RepoCreatePullRequest", **REPO, **LABELLED["RepoCreatePullRequest"], reviewers=["you"])
+
+    assert "no scope read:user" in str(refusal.value)
+    assert "add them with RepoCreatePullReviewRequests" in str(refusal.value)
 
 
 @pytest.mark.parametrize(

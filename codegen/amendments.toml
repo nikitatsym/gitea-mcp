@@ -260,6 +260,12 @@ items = ["integer", "string"]
 reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo/pull.go); hooks.py turns names into IDs."
 doc = "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."
 
+[CreatePullRequestOption.reviewers]
+doc = "Usernames. Not the user of the token, who opens the pull request and cannot review it."
+
+[CreatePullRequestOption.team_reviewers]
+doc = "Names of teams of the organization that owns the repository. Refused in a repository of a user, which has no teams."
+
 [CreatePullRequestOption.title]
 required = true
 reason = "binding:\"Required\" in modules/structs/pull.go."
@@ -461,6 +467,11 @@ doc = "true removes the due date."
 [EditLabelOption.color]
 doc = "Hex color of 6 or 3 digits, with or without #."
 
+[EditLabelOption.is_archived]
+required = true
+reason = "Omitted, the handler takes the label out of the archive (routers/api/v1/repo/label.go)."
+doc = "Whether the label is archived; pass the current value to keep it."
+
 [EditMilestoneOption.due_on]
 nullable = true
 reason = "null or an empty string removes the date (routers/common/deadline.go)."
@@ -481,6 +492,11 @@ reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
 [EditPullRequestOption.body]
 doc = "The new description as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."
 
+[EditPullRequestOption.due_date]
+not_with = ["unset_due_date"]
+reason = "The handler ignores it beside unset_due_date (routers/api/v1/repo/pull.go)."
+doc = "Only the date counts, the time of day is ignored."
+
 [EditPullRequestOption.labels]
 items = ["integer", "string"]
 reason = "The handler takes IDs only and skips unknown ones (routers/api/v1/repo/pull.go); hooks.py turns names into IDs."
@@ -489,6 +505,11 @@ doc = "All labels the pull request shall have; [] removes them. IDs from IssueLi
 [EditPullRequestOption.milestone]
 empty = "IssueEditIssue with milestone = 0 takes a pull request off its milestone"
 reason = "The handler ignores 0 (routers/api/v1/repo/pull.go)."
+doc = "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call."
+
+[EditPullRequestOption.state]
+enum = ["open", "closed"]
+reason = "The handler refuses an unknown one only after it has changed the other fields (routers/api/v1/repo/pull.go)."
 
 [EditPullRequestOption.title]
 empty = "omit it to keep the title"
@@ -519,6 +540,11 @@ doc = "The new default branch; it must exist, except in an empty repository."
 enum = ["merge", "rebase", "rebase-merge", "squash", "fast-forward-only"]
 reason = "The handler saves any text (routers/api/v1/repo/repo.go)."
 doc = "The merge style that a pull request offers first."
+
+[EditRepoOption.default_update_style]
+enum = ["merge", "rebase"]
+reason = "The handler refuses an unknown one only after it has changed the name and other fields (routers/api/v1/repo/repo.go)."
+doc = "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it."
 
 [EditRepoOption.enable_prune]
 doc = "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."
@@ -700,7 +726,7 @@ doc = "Kind of the source. git, the default, imports no issues, pull requests, l
 doc = "Usernames."
 
 [PullReviewRequestOptions.team_reviewers]
-doc = "Team names."
+doc = "Names of teams of the organization that owns the repository; a repository of a user has none."
 
 [RepoTopicOptions.topics]
 required = true

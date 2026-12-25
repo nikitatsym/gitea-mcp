@@ -119,13 +119,15 @@ not mention. Such a call is refused, and the error says what to pass:
 Some omissions the server fills in, where Gitea would do what a caller hardly means: a new webhook is active,
 a new deploy key or token may only read.
 
-`help` with a `search` and `schema` show all this. The inputs that only Gitea can judge cost up to
-three reads before the request:
+`help` with a `search` and `schema` show all this. The inputs that only Gitea can judge cost a few
+reads before the request:
 
 | Operation | Input | Refused if |
 |---|---|---|
 | `IssueAddLabel`, `IssueReplaceLabels`, `IssueCreateIssue`, `RepoCreatePullRequest`, `RepoEditPullRequest` | `labels` | the repository and its organization have no such label, or two of them exclude each other |
-| `IssueCreateIssue`, `IssueEditIssue` | `milestone` | the repository has no such milestone |
+| `IssueCreateIssue`, `IssueEditIssue`, `RepoEditPullRequest` | `milestone` | the repository has no such milestone |
+| `RepoCreatePullRequest` | `reviewers` | the user of the token is among them, or the token may not tell its user: that takes the scope `read:user` |
+| `RepoCreatePullRequest`, `RepoCreatePullReviewRequests` | `team_reviewers` | the repository belongs to a user, who has no teams |
 | `CreateFork` | `owner`, `repo` | the repository is public, unless the server runs with `--allow-public` |
 | `IssueListIssues` | `labels`, `milestones` | the repository has no such label or milestone |
 | `RepoEdit` | `default_branch` | there is no such branch, unless the repository is empty |
@@ -208,8 +210,9 @@ A host behind a gateway passes files by links, if it [says where they are](https
 A call that fails is refused or crashes:
 
 - A refusal is a message that says what is wrong: with the params, or an HTTP error of Gitea, or that
-  Gitea does not answer. After an HTTP error `IssueEditIssue` or `RepoEditPullRequest` may have changed
-  a part of the issue or the pull request already; the message says so.
+  Gitea does not answer. After an HTTP error `IssueEditIssue`, `RepoEditPullRequest` or `RepoEdit` may
+  have made a part of the change already, and `RepoCreatePullRequest` may have opened the pull request;
+  the message says so.
 - A crash is a bug, a wrong setup or an answer of Gitea that the server cannot read. The agent gets
   the traceback, without credentials. The log has it too, and so has GlitchTip or Sentry if a DSN is
   set: at most one event a minute for each operation and type of error.

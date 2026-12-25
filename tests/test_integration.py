@@ -1679,6 +1679,7 @@ jobs:
             id=self.label_id,
             name="bug-updated",
             color="#e11d48",
+            is_archived=False,
         )
         assert result["name"] == "bug-updated"
 
@@ -1709,6 +1710,7 @@ jobs:
             id=label_id,
             name="priority:critical",
             color="#dc2626",
+            is_archived=False,
         )
         assert result["name"] == "priority:critical"
         TestAgentWorkflow._org_label_id = label_id

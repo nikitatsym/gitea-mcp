@@ -15,11 +15,13 @@ from .config import allow_public
 from .core import get_client, server
 from .logs import asked_lines, compile_filter, unpack
 from .lookups import (
+    author_is_no_reviewer,
     filters_exist,
     fork_is_private,
     label_ids,
     milestone_exists,
     settings_have_effect,
+    teams_exist,
 )
 from .prepare import (
     slim_comments,
@@ -46,12 +48,37 @@ BEFORE: dict[str, list[Before]] = {}
 AFTER: dict[str, list[After]] = {}
 LOGIN: dict[str, Login] = {}
 AFTER_ERROR = {
-    "IssueEditIssue": "Gitea may have applied a part of this change before the error, such as the title "
-    "or the state. Read the issue again with IssueGetIssue before the next edit.",
-    "RepoEditPullRequest": "Gitea may have applied a part of this change before the error, such as the title "
-    "or the state. Read the pull request again with RepoGetPullRequest before the next edit.",
+    "IssueEditIssue": (
+        400,
+        (
+            "Gitea may have applied a part of this change before the error, such as the title "
+            "or the state. Read the issue again with IssueGetIssue before the next edit."
+        ),
+    ),
+    "RepoCreatePullRequest": (
+        500,
+        (
+            "Gitea may have opened the pull request before the error, without some of the reviewers. Look for "
+            "it with RepoListPullRequests before the next try; RepoCreatePullReviewRequests adds reviewers."
+        ),
+    ),
+    "RepoEdit": (
+        400,
+        (
+            "Gitea may have applied a part of this change before the error, such as the name or the "
+            "description. Read the repository again with RepoGet before the next edit; if the call renames "
+            "it, try the new name too."
+        ),
+    ),
+    "RepoEditPullRequest": (
+        400,
+        (
+            "Gitea may have applied a part of this change before the error, such as the title "
+            "or the state. Read the pull request again with RepoGetPullRequest before the next edit."
+        ),
+    ),
 }
-"""What to add to an error that Gitea answers the request with."""
+"""What to add to an error that Gitea answers the request with, and the lowest HTTP status that needs it."""
 
 
 def before(*operations: str) -> Callable[[Before], Before]:
@@ -150,10 +177,22 @@ def labels_exist(values: Values) -> None:
         values["labels"] = label_ids(values["owner"], values["repo"], labels)
 
 
-@before("IssueCreateIssue", "IssueEditIssue")
+@before("IssueCreateIssue", "IssueEditIssue", "RepoEditPullRequest")
 def the_milestone_exists(values: Values) -> None:
     if milestone := values.get("milestone"):
         milestone_exists(values["owner"], values["repo"], milestone)
+
+
+@before("RepoCreatePullRequest")
+def somebody_else_reviews(values: Values) -> None:
+    if reviewers := values.get("reviewers"):
+        author_is_no_reviewer(reviewers)
+
+
+@before("RepoCreatePullRequest", "RepoCreatePullReviewRequests")
+def the_repository_has_teams(values: Values) -> None:
+    if values.get("team_reviewers"):
+        teams_exist(values["owner"], values["repo"])
 
 
 @before(

@@ -1474,10 +1474,10 @@
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
     {"name": "id", "type": "int", "required": true, "doc": "The id of the label, not its name."},
+    {"name": "is_archived", "type": "bool", "required": true, "doc": "Whether the label is archived; pass the current value to keep it."},
     {"name": "color", "type": "string", "doc": "Hex color of 6 or 3 digits, with or without #."},
     {"name": "description", "type": "string", "doc": "Description provides additional context about the label's purpose."},
     {"name": "exclusive", "type": "bool"},
-    {"name": "is_archived", "type": "bool"},
     {"name": "name", "type": "string", "doc": "Name is the new display name for the label."}
    ]
   },
@@ -2170,8 +2170,10 @@
     {"name": "color", "type": "string", "required": true, "doc": "Hex color of 6 or 3 digits, with or without #."},
     {"name": "name", "type": "string", "required": true, "doc": "Name is the display name for the new label."},
     {"name": "description", "type": "string", "doc": "Description provides additional context about the label's purpose."},
-    {"name": "exclusive", "type": "bool"},
-    {"name": "is_archived", "type": "bool"}
+    {"name": "exclusive", "type": "bool"}
+   ],
+   "closed": [
+    {"name": "is_archived", "why": "Gitea ignores it here; OrgEditLabel archives a label that exists."}
    ]
   },
   "OrgCreateProject": {
@@ -2322,10 +2324,10 @@
    "inputs": [
     {"name": "org", "type": "string", "required": true, "doc": "name of the organization."},
     {"name": "id", "type": "int", "required": true, "doc": "The id of the label, not its name."},
+    {"name": "is_archived", "type": "bool", "required": true, "doc": "Whether the label is archived; pass the current value to keep it."},
     {"name": "color", "type": "string", "doc": "Hex color of 6 or 3 digits, with or without #."},
     {"name": "description", "type": "string", "doc": "Description provides additional context about the label's purpose."},
     {"name": "exclusive", "type": "bool"},
-    {"name": "is_archived", "type": "bool"},
     {"name": "name", "type": "string", "doc": "Name is the new display name for the label."}
    ]
   },
@@ -3089,8 +3091,8 @@
     {"name": "due_date", "type": "datetime", "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "Label IDs from IssueListLabels or OrgListLabels, or label names; not both kinds in one call. An unknown label refuses the call."},
     {"name": "milestone", "type": "int", "doc": "The milestone ID to assign to the pull request."},
-    {"name": "reviewers", "type": {"list": "string"}, "doc": "The list of reviewer usernames."},
-    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "The list of team reviewer names."}
+    {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames. Not the user of the token, who opens the pull request and cannot review it."},
+    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Names of teams of the organization that owns the repository. Refused in a repository of a user, which has no teams."}
    ]
   },
   "RepoCreatePullReview": {
@@ -3125,7 +3127,7 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "index", "type": "int", "required": true, "doc": "index of the pull request."},
     {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames."},
-    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Team names."}
+    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Names of teams of the organization that owns the repository; a repository of a user has none."}
    ]
   },
   "RepoCreateRelease": {
@@ -3335,7 +3337,7 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "index", "type": "int", "required": true, "doc": "index of the pull request."},
     {"name": "reviewers", "type": {"list": "string"}, "doc": "Usernames."},
-    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Team names."}
+    {"name": "team_reviewers", "type": {"list": "string"}, "doc": "Names of teams of the organization that owns the repository; a repository of a user has none."}
    ]
   },
   "RepoDeletePushMirror": {
@@ -3483,7 +3485,7 @@
     {"name": "default_branch", "type": "string", "empty": "omit it to keep the branch", "doc": "The new default branch; it must exist, except in an empty repository. Not empty: omit it to keep the branch."},
     {"name": "default_delete_branch_after_merge", "type": "bool", "doc": "set to `true` to delete pr branch after merge by default."},
     {"name": "default_merge_style", "type": {"enum": ["merge", "rebase", "rebase-merge", "squash", "fast-forward-only"]}, "doc": "The merge style that a pull request offers first."},
-    {"name": "default_update_style", "type": "string", "doc": "set to an update style to be used by this repository: \"merge\" or \"rebase\"."},
+    {"name": "default_update_style", "type": {"enum": ["merge", "rebase"]}, "doc": "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it."},
     {"name": "description", "type": "string", "doc": "a short description of the repository."},
     {"name": "enable_prune", "type": "bool", "doc": "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."},
     {"name": "external_tracker", "type": {"model": "ExternalTracker"}, "only_if": {"has_issues": [true]}, "doc": "An issue tracker outside of Gitea. Without internal_tracker it also turns the built-in one off, and the settings of that one are lost. Taken only if has_issues is true."},
@@ -3615,10 +3617,10 @@
     {"name": "base", "type": "string", "empty": "omit it to keep the branch", "doc": "The new base branch for the pull request. Not empty: omit it to keep the branch."},
     {"name": "body", "type": "string", "doc": "The new description as markdown, with a <brief>one-line summary</brief> that lists show, by default of at most 100 characters."},
     {"name": "content_version", "type": "int", "doc": "The current version of the pull request content to detect conflicts during editing."},
-    {"name": "due_date", "type": "datetime", "doc": "RFC 3339 with an offset, such as 2026-01-31T00:00:00Z."},
+    {"name": "due_date", "type": "datetime", "not_with": ["unset_due_date"], "doc": "Only the date counts, the time of day is ignored. RFC 3339 with an offset, such as 2026-01-31T00:00:00Z. Not together with unset_due_date."},
     {"name": "labels", "type": {"any": [{"list": "int"}, {"list": "string"}]}, "doc": "All labels the pull request shall have; [] removes them. IDs from IssueListLabels or OrgListLabels, or names; not both kinds in one call. An unknown label refuses the call."},
-    {"name": "milestone", "type": "int", "empty": "IssueEditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The new milestone ID for the pull request. Not 0: IssueEditIssue with milestone = 0 takes a pull request off its milestone."},
-    {"name": "state", "type": "string", "doc": "The new state for the pull request."},
+    {"name": "milestone", "type": "int", "empty": "IssueEditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call. Not 0: IssueEditIssue with milestone = 0 takes a pull request off its milestone."},
+    {"name": "state", "type": {"enum": ["open", "closed"]}, "doc": "The new state for the pull request."},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "The new title for the pull request. Not empty: omit it to keep the title."},
     {"name": "unset_due_date", "type": "bool", "doc": "Whether to remove the current deadline."}
    ]

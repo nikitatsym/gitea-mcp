@@ -58,3 +58,29 @@ def test_only_an_error_of_gitea_can_leave_an_issue_partly_changed(
     assert (PARTLY in text, "Read the issue again with IssueGetIssue" in text) == (partly, partly)
     if partly:
         assert text.startswith(f'API {statuses["PATCH"]} PATCH /repos/me/proj/issues/1: {{"message":"why"}}\n')
+
+
+NEW_PULL = {"title": "t", "head": "h", "base": "b", "body": "<brief>b</brief>"}
+OPENED = "Gitea may have opened the pull request before the error"
+
+
+@pytest.mark.parametrize(
+    ("operation", "params", "status", "told"),
+    [
+        ("RepoEdit", {"name": "n"}, 400, f"{PARTLY}, such as the name"),
+        ("RepoEdit", {"name": "n"}, 301, ""),
+        ("RepoEditPullRequest", {"index": 1, "title": "t"}, 412, PARTLY),
+        ("RepoCreatePullRequest", NEW_PULL, 500, OPENED),
+        # Gitea asks for the reviews last, and they fail with 500 only.
+        ("RepoCreatePullRequest", NEW_PULL, 409, ""),
+    ],
+)
+def test_an_error_after_which_a_part_may_be_done_says_so(operation, params, status: int, told: str) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(status, json={"message": "why"}, headers={"Location": "/new"})
+
+    with agent_session(mock_client(handler)) as agent, pytest.raises(ToolError) as refusal:
+        agent.op(WRITE, operation, **REPO, **params)
+
+    assert str(refusal.value).partition("\n")[2].startswith(told)
+    assert bool(told) == ("\n" in str(refusal.value))

@@ -21,12 +21,15 @@ def _list(names: Collection[str]) -> str:
     return f"{', '.join(sorted(names)[:_SHOWN])}{more}" if names else "none"
 
 
+def _in_organization(owner: str, repo: str) -> bool:
+    return get_client().get(_repo_path(owner, repo))["owner"]["type"] == "Organization"
+
+
 def _org_labels(owner: str, repo: str) -> list[dict[str, Any]]:
     """The labels of the organization that owns the repository; a user has none."""
-    client = get_client()
-    if client.get(_repo_path(owner, repo))["owner"]["type"] != "Organization":
+    if not _in_organization(owner, repo):
         return []
-    return client.paginate(f"/orgs/{segment('owner', owner)}/labels")
+    return get_client().paginate(f"/orgs/{segment('owner', owner)}/labels")
 
 
 def label_ids(owner: str, repo: str, labels: list[int] | list[str]) -> list[int]:
@@ -96,6 +99,35 @@ def milestone_exists(owner: str, repo: str, milestone_id: int) -> None:
     # Gitea falls back to a milestone whose name is this number.
     if found["id"] != milestone_id:
         raise refusal
+
+
+def teams_exist(owner: str, repo: str) -> None:
+    """Refuse teams as reviewers in the repository of a user: Gitea leaves them out."""
+    if not _in_organization(owner, repo):
+        raise ToolError(
+            f"team_reviewers: {owner}/{repo} belongs to a user, who has no teams, and nothing was changed. "
+            "Pass reviewers instead"
+        )
+
+
+def author_is_no_reviewer(reviewers: list[str]) -> None:
+    """Refuse the user of the token as a reviewer: Gitea opens the pull request first and then fails."""
+    try:
+        user = get_client().get("/user")
+    except APIError as exc:
+        if exc.status != 403:
+            raise
+        raise ToolError(
+            "reviewers: the token has no scope read:user, so the server cannot tell whether one of them is its "
+            "user, who cannot review. Nothing was changed. Open the pull request without reviewers, then add "
+            "them with RepoCreatePullReviewRequests"
+        ) from exc
+    names = {user["login"].casefold(), user["email"].casefold()}
+    if own := [name for name in reviewers if name.casefold() in names]:
+        raise ToolError(
+            f"reviewers: {', '.join(own)} is the user of the token, who opens the pull request and cannot "
+            "review it. Nothing was changed"
+        )
 
 
 def fork_is_private(owner: str, repo: str) -> None:

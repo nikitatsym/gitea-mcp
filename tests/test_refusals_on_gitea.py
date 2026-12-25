@@ -8,8 +8,10 @@ from contextlib import ExitStack
 from typing import Any
 
 import pytest
-from conftest import ADMIN_USER, AgentSimulator, file_text
+from conftest import ADMIN_USER, AgentSimulator, agent_session, file_text
 from mcp_plinth import ToolError
+
+from gitea_mcp import GiteaClient, Settings
 
 pytestmark = pytest.mark.integration
 
@@ -408,6 +410,47 @@ def test_the_milestone_of_a_pull_request(agent: AgentSimulator, pull: Any) -> No
     assert state() is None
 
 
+def test_a_refused_edit_of_a_pull_request_changes_no_other_field(agent: AgentSimulator, pull: Any) -> None:
+    def state() -> dict[str, Any]:
+        found = agent.op(READ, "RepoGetPullRequest", **pull)
+        return {name: found[name] for name in ("title", "state", "due_date", "milestone")}
+
+    agent.op(WRITE, "RepoEditPullRequest", **pull, due_date="2031-05-06T10:00:00Z")
+    before = state()
+    assert before["due_date"] == "2031-05-06T23:59:59Z"
+    for bad, why in [
+        ({"state": "close"}, "state - Input should be"),
+        ({"milestone": 99999}, "has no milestone 99999, and nothing was changed"),
+        ({"due_date": "2032-01-01T00:00:00Z", "unset_due_date": True}, "pass either due_date or unset_due_date"),
+    ]:
+        with pytest.raises(ToolError, match=why):
+            agent.op(WRITE, "RepoEditPullRequest", **pull, title="other", **bad)
+        assert state() == before
+    agent.op(WRITE, "RepoEditPullRequest", **pull, unset_due_date=True)
+    assert state()["due_date"] is None
+
+
+def test_a_label_stays_in_the_archive(agent: AgentSimulator) -> None:
+    label = {"name": "old", "color": "#00ff00"}
+    repo_label = REPO | {"id": agent.op(WRITE, "IssueCreateLabel", **REPO, **label, is_archived=True)["id"]}
+    _refused(
+        agent, lambda: agent.op(READ, "OrgListLabels", org=ORG), "is_archived - Gitea ignores it here",
+        "OrgCreateLabel", org=ORG, **label, is_archived=True,
+    )
+    org_label = {"org": ORG, "id": agent.op(WRITE, "OrgCreateLabel", org=ORG, **label)["id"]}
+    agent.op(WRITE, "OrgEditLabel", **org_label, is_archived=True)
+
+    for kind, target in [("Issue", repo_label), ("Org", org_label)]:
+        def state(kind: str = kind, target: dict[str, Any] = target) -> dict[str, Any]:
+            return agent.op(READ, f"{kind}GetLabel", **target)
+
+        before = state()
+        assert before["is_archived"] is True
+        _refused(agent, state, "is_archived - Field required", f"{kind}EditLabel", **target, color="#ff0000")
+        agent.op(WRITE, f"{kind}EditLabel", **target, color="#ff0000", is_archived=True)
+        assert _changed(before, state()) == {"color": "ff0000"}
+
+
 def test_filters_of_issues(agent: AgentSimulator, labels: dict[str, int]) -> None:
     milestone = agent.op(WRITE, "IssueCreateMilestone", **REPO, title="filter")["id"]
     for title, own, of in [("f1", ["bug", "doc"], {"milestone": milestone}), ("f2", ["bug"], {}), ("f3", ["org"], {})]:
@@ -450,8 +493,8 @@ EXTERNAL = {
 
 def test_settings_of_a_repository(agent: AgentSimulator) -> None:
     def state() -> dict[str, Any]:
-        # Gitea also moves updated_at some time after a push.
-        return agent.op(READ, "RepoGet", **REPO) | {"updated_at": None}
+        # Gitea also changes these two some time after a push.
+        return agent.op(READ, "RepoGet", **REPO) | {"updated_at": None, "size": None}
 
     def edit(**settings: Any) -> dict[str, Any]:
         before = state()
@@ -471,6 +514,7 @@ def test_settings_of_a_repository(agent: AgentSimulator) -> None:
         ({"external_wiki": wiki}, "external_wiki is taken only if has_wiki is true"),
         ({"projects_mode": "repo"}, "projects_mode is taken only if has_projects is true"),
         ({"default_merge_style": "sqush"}, "default_merge_style - Input should be"),
+        ({"default_update_style": "rebse", "name": "renamed", "description": "x"}, "default_update_style - Input should be"),
         ({"default_branch": "mian", "description": "x"}, "has no branch 'mian', and nothing was changed"),
         ({"mirror_interval": "8h0m0s", "description": "x"}, "is not a pull mirror"),
         ({"enable_prune": True}, "is not a pull mirror"),
@@ -516,6 +560,72 @@ def test_the_settings_of_a_mirror(agent: AgentSimulator) -> None:
         agent.op("gitea_delete", "RepoDelete", **mirror)
     finally:
         agent.op("gitea_delete", "RepoDelete", **source)
+
+
+# -- Reviewers --
+
+
+def test_reviewers(agent: AgentSimulator, gitea_instance: str) -> None:
+    of_a_user = {"owner": ADMIN_USER, "repo": f"{ORG}-reviewers"}
+    stranger = f"{ORG}-stranger"
+    new = {"title": "r", "head": "reviewed", "base": "main", "body": BRIEF}
+
+    def pulls(repo: dict[str, str]) -> list[dict[str, Any]]:
+        return agent.op(READ, "RepoListPullRequests", **repo, state="all", brief=False)
+
+    def asked(repo: dict[str, str], index: int) -> tuple[list[str], list[str]]:
+        found = agent.op(READ, "RepoGetPullRequest", **repo, index=index)
+        users, teams = found["requested_reviewers"] or [], found["requested_reviewers_teams"] or []
+        return [user["login"] for user in users], [team["name"] for team in teams]
+
+    with ExitStack() as cleanup:
+        agent.op(WRITE, "CreateCurrentUserRepo", name=of_a_user["repo"], private=True, auto_init=True, default_branch="main")
+        cleanup.callback(agent.op, "gitea_delete", "RepoDelete", **of_a_user)
+        agent.op(
+            ADMIN, "AdminCreateUser",
+            username=stranger, email=f"{stranger}@test.local", password="Refusals12345", must_change_password=False,
+        )
+        cleanup.callback(agent.op, ADMIN, "AdminDeleteUser", username=stranger, purge=True)
+        token = agent.op(ADMIN, "UserCreateToken", name=ORG, scopes=["write:repository", "write:issue"])
+        cleanup.callback(agent.op, ADMIN, "UserDeleteAccessToken", token=ORG)
+
+        for repo in (of_a_user, REPO):
+            agent.op(WRITE, "RepoCreateFile", **repo, filepath="reviewed", content="x", new_branch="reviewed")
+            _refused(
+                agent, lambda repo=repo: len(pulls(repo)), "is the user of the token, who opens the pull request",
+                "RepoCreatePullRequest", **repo, **new, reviewers=[ADMIN_USER.upper()],
+            )
+        teams = {"team_reviewers": ["Owners"]}
+        _refused(
+            agent, lambda: len(pulls(of_a_user)), "belongs to a user, who has no teams",
+            "RepoCreatePullRequest", **of_a_user, **new, **teams,
+        )
+
+        # A user who cannot read the repository is not known before; what the error says is so.
+        with pytest.raises(ToolError, match="(?s)API 500 POST .*Gitea may have opened the pull request"):
+            agent.op(WRITE, "RepoCreatePullRequest", **of_a_user, **new, reviewers=[stranger])
+        (opened,) = pulls(of_a_user)
+        assert asked(of_a_user, opened["number"]) == ([], [])
+        _refused(
+            agent, lambda: asked(of_a_user, opened["number"]), "belongs to a user, who has no teams",
+            "RepoCreatePullReviewRequests", **of_a_user, index=opened["number"], **teams,
+        )
+
+        for repo in (of_a_user, REPO):
+            agent.op(ADMIN, "RepoAddCollaborator", **repo, collaborator=stranger, permission="read")
+        pull = agent.op(WRITE, "RepoCreatePullRequest", **REPO, **new, reviewers=[stranger], **teams)
+        assert asked(REPO, pull["number"]) == ([stranger], ["Owners"])
+
+        # A token that may not read its user opens the pull request in two calls.
+        limited = Settings(gitea_url=gitea_instance, gitea_token=token["sha1"])
+        again = REPO | new | {"head": "again"}
+        agent.op(WRITE, "RepoCreateFile", **REPO, filepath="again", content="x", new_branch="again")
+        with agent_session(GiteaClient(settings=limited)) as other:
+            with pytest.raises(ToolError, match="no scope read:user"):
+                other.op(WRITE, "RepoCreatePullRequest", **again, reviewers=[stranger])
+            index = other.op(WRITE, "RepoCreatePullRequest", **again)["number"]
+            other.op(WRITE, "RepoCreatePullReviewRequests", **REPO, index=index, reviewers=[stranger])
+        assert asked(REPO, index) == ([stranger], [])
 
 
 # -- Empty values that Gitea skips --

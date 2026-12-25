@@ -777,6 +777,7 @@ doc = "Create a webhook of an organization, for all its repositories."
 
 [OrgCreateLabel]
 group = "gitea_write"
+closed.is_archived = "Gitea ignores it here; OrgEditLabel archives a label that exists."
 
 [OrgCreateProject]
 group = "gitea_write"

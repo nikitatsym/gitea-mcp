@@ -225,11 +225,12 @@ def _run(name: str, binding: Binding, /, **values: Any) -> Any:
     try:
         answer = call(get_client(), binding, values, login)
     except APIError as exc:
-        # Below 400 it is a redirect, and Gitea has done nothing.
-        if name not in AFTER_ERROR or exc.status < 400:
+        if name not in AFTER_ERROR:
             raise
-        told = f"{exc.body}\n{AFTER_ERROR[name]}"
-        raise APIError(exc.status, exc.method, exc.path, told) from exc
+        lowest, told = AFTER_ERROR[name]
+        if exc.status < lowest:
+            raise
+        raise APIError(exc.status, exc.method, exc.path, f"{exc.body}\n{told}") from exc
     result = answer.data
     for change in AFTER.get(name, ()):
         result = change(result, values)

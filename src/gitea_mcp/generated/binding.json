@@ -2470,7 +2470,6 @@
     {"name": "color", "in": "body", "wire": "color"},
     {"name": "description", "in": "body", "wire": "description"},
     {"name": "exclusive", "in": "body", "wire": "exclusive"},
-    {"name": "is_archived", "in": "body", "wire": "is_archived"},
     {"name": "name", "in": "body", "wire": "name"}
    ]
   },
