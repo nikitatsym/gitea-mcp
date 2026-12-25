@@ -61,7 +61,7 @@ def run(agent: AgentSimulator) -> Iterator[int]:
         token = agent.op("gitea_admin_write", "RepoCreateRunnerRegistrationToken", **REPO)["token"]
         runner = Runner(token)
         agent.op("gitea_write", "RepoCreateFile", **REPO, filepath=".gitea/workflows/ci.yml", content=WORKFLOW)
-        started = wait_for_workflow_run(agent, REPO["owner"], REPO["repo"])
+        started = wait_for_workflow_run(agent, **REPO)
         with pytest.raises(ToolError, match="^API 404 "):
             agent.op(READ, "GetWorkflowRunLogs", **REPO, run=started["id"])
         runner.do_all()

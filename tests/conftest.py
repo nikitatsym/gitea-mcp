@@ -1,22 +1,10 @@
-"""Integration test fixtures.
-
-This conftest does NOT manage the Docker lifecycle. It assumes a Gitea
-instance is already running with a valid token recorded in `tests/.env`
-(produced by `scripts/bootstrap.py` — usually invoked via `npm run gitea:up`).
-
-Integration tests are opt-in (deselected by default). When explicitly
-selected without a running instance they fail loudly (see
-pytest_collection_modifyitems), never skip silently into a false green.
-"""
-
 from __future__ import annotations
 
 import json
 import os
 import subprocess
-import tempfile
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Container, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -39,8 +27,6 @@ build()
 TESTS_DIR = Path(__file__).parent
 ENV_FILE = TESTS_DIR / ".env"
 
-# Constants kept here so individual integration tests can still reference
-# the admin user without round-tripping through env.
 ADMIN_USER = "testadmin"
 ADMIN_PASS = "testadmin1234"
 
@@ -69,9 +55,6 @@ def pytest_collection_modifyitems(config, items):
             f"{len(selected)} integration test(s) selected but {missing} not set in {ENV_FILE}. "
             "Run `npm run gitea:up` first."
         )
-
-
-# ── Agent simulator ───────────────────────────────────────────────────────────
 
 
 class Crash(Exception):
@@ -154,110 +137,32 @@ def mock_client(handler: Callable[[httpx2.Request], httpx2.Response]) -> GiteaCl
     return GiteaClient(settings=settings, transport=httpx2.MockTransport(handler))
 
 
-# ── Test helpers ──────────────────────────────────────────────────────────────
-
-
 def file_text(agent: AgentSimulator, **where: Any) -> str:
     """The content of a file of a repository."""
     answer = agent.op("gitea_read", "RepoGetRawFileOrLFS", **where)
     return Path.from_uri(answer["file"]).read_bytes().decode()
 
 
-def wait_for_pr_mergeable(
-    agent: AgentSimulator,
-    owner: str,
-    repo: str,
-    index: int,
-    *,
-    timeout: float = 30.0,
-    interval: float = 1.0,
-) -> dict:
-    """Block until Gitea has computed the PR's `mergeable` flag.
-
-    Gitea derives `mergeable` asynchronously after PR creation. Calling
-    `/repos/{owner}/{repo}/pulls/{index}/merge` while it's still `null` gets
-    a misleading 405 with body `{"message": "Please try again later"}` — the
-    HTTP verb is fine, the merge engine just hasn't finished its test-merge
-    yet.
-
-    Polls `get_pull_request` every `interval` seconds for up to `timeout`.
-    Returns the final PR snapshot once `mergeable=True`. Three failure modes
-    surface as `AssertionError` (so the calling test fails loudly instead of
-    silently retrying forever or masking a real merge-blocking condition):
-
-      - mergeable=False before timeout — real obstruction (conflicts, draft,
-        branch protection). The caller would otherwise have gotten the same
-        405 on the next merge attempt; raising here points at the cause.
-      - PR moved to state='closed' / 'merged' while we were waiting —
-        someone else (or a hook) acted; merging again is a no-op or error.
-      - Timeout — `mergeable` never converged. Surfaces the last snapshot
-        so the failure message names what the polling saw.
-    """
-    deadline = time.monotonic() + timeout
-    last_pr: dict | None = None
-    while time.monotonic() < deadline:
-        pr = agent.op("gitea_read", "RepoGetPullRequest", owner=owner, repo=repo, index=index)
-        last_pr = pr
-        state = pr.get("state")
-        if state in ("closed", "merged") or pr.get("merged"):
-            raise AssertionError(
-                f"PR #{index} is no longer open while waiting for mergeable: "
-                f"state={state!r}, merged={pr.get('merged')!r}. "
-                "Something else moved the PR before the test could merge it."
-            )
-        mergeable = pr.get("mergeable")
-        has_conflicts = pr.get("has_merge_conflicts")
-        if mergeable is True:
-            return pr
-        # Gitea flips mergeable to False before has_merge_conflicts converges;
-        # only trust False once conflicts is also set (True/False).
-        if mergeable is False and has_conflicts is not None:
-            raise AssertionError(
-                f"PR #{index} reached mergeable=False before timeout: "
-                f"state={state!r}, "
-                f"has_merge_conflicts={has_conflicts!r}, "
-                f"draft={pr.get('draft')!r}. Gitea will reject the merge."
-            )
-        time.sleep(interval)
-    snapshot = (
-        f"state={last_pr.get('state')!r}, "
-        f"mergeable={last_pr.get('mergeable')!r}, "
-        f"has_merge_conflicts={last_pr.get('has_merge_conflicts')!r}"
-        if last_pr else "no PR snapshot captured"
-    )
-    raise AssertionError(
-        f"PR #{index} mergeable status did not converge within {timeout}s. "
-        f"Last snapshot: {snapshot}. "
-        "Gitea's async mergeability checker did not finish; try increasing "
-        "the timeout or check the gitea logs."
-    )
+def merge(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str | None:
+    """The error of a merge, or None. Gitea returns 405 while it is still checking mergeability, after every push."""
+    deadline = time.monotonic() + 30
+    while True:
+        answer = agent.outcome(group, operation, do="merge", **params)
+        text = answer.content[0].text
+        if "Please try again later" not in text or time.monotonic() > deadline:
+            return text if answer.is_error else None
+        time.sleep(0.2)
 
 
-def wait_for_workflow_run(
-    agent: AgentSimulator,
-    owner: str,
-    repo: str,
-    *,
-    timeout: float = 20.0,
-    interval: float = 0.5,
-) -> dict:
-    """Block until a dispatched workflow run is recorded, then return it.
-
-    `dispatch_workflow` answers 204 before the run row exists, so reading it
-    back needs a poll. With no act_runner registered the run then parks in
-    `queued` forever — which is enough for the run/job read ops.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        runs = agent.op("gitea_read", "GetWorkflowRuns", owner=owner, repo=repo)["items"]
-        if runs:
-            return runs[0]
-        time.sleep(interval)
-    raise AssertionError(
-        f"No workflow run appeared for {owner}/{repo} within {timeout}s after "
-        "dispatch. Check that GITEA__actions__ENABLED is set and that the "
-        "workflow file declares `on: workflow_dispatch`."
-    )
+def wait_for_workflow_run(agent: AgentSimulator, seen: Container[int] = (), **repo: str) -> dict[str, Any]:
+    """The newest run of a repository that is not among `seen`; Gitea queues a workflow before its run is visible."""
+    deadline = time.monotonic() + 20
+    while True:
+        runs = agent.op("gitea_read", "GetWorkflowRuns", **repo)["items"]
+        if new := [run for run in runs if run["id"] not in seen]:
+            return new[0]
+        assert time.monotonic() < deadline, f"no new run in {repo}"
+        time.sleep(0.2)
 
 
 def upload_generic_package(
@@ -266,11 +171,7 @@ def upload_generic_package(
     filename: str,
     content: bytes,
 ) -> None:
-    """Publish a generic package so the package read/delete ops have a target.
-
-    Gitea's upload endpoint lives outside /api/v1 and has no MCP tool, so this
-    is provisioning done over raw HTTP — the package ops are what's under test.
-    """
+    """Gitea takes packages outside /api/v1, so no operation does it."""
     r = httpx2.put(
         f"{TEST_GITEA['GITEA_URL']}/api/packages/{ADMIN_USER}/generic/"
         f"{name}/{version}/{filename}",
@@ -297,9 +198,6 @@ def plant_bare_repo(owner: str, name: str) -> None:
     in_container("git", "init", "--bare", "--quiet", f"/data/git/repositories/{owner}/{name}.git")
 
 
-# ── Fixtures ──────────────────────────────────────────────────────────────────
-
-
 @pytest.fixture(scope="session", autouse=True)
 def answered_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The tests take and return files as a server over stdio does; this is where the answers go."""
@@ -321,38 +219,32 @@ def offline() -> Iterator[AgentSimulator]:
 
 @pytest.fixture(scope="session")
 def gitea_instance() -> str:
-    """URL of the running Gitea instance."""
     return TEST_GITEA["GITEA_URL"]
 
 
 @pytest.fixture(scope="session")
 def gitea_token() -> str:
-    """API token for the test instance."""
     return TEST_GITEA["GITEA_TOKEN"]
 
 
 @pytest.fixture(scope="session")
-def configure_env(gitea_instance: str, gitea_token: str):
-    """Enable public-repo creation for the integration tests; production keeps
-    its private-by-default safeguard.
-    """
+def public_allowed() -> Iterator[None]:
     set_allow_public(True)
     yield
     set_allow_public(False)
 
 
 @pytest.fixture(scope="session")
-def agent(configure_env, gitea_instance: str, gitea_token: str) -> Iterator[AgentSimulator]:
-    """Return an AgentSimulator connected to the test Gitea instance."""
+def agent(public_allowed: None, gitea_instance: str, gitea_token: str) -> Iterator[AgentSimulator]:
+    """An agent of the admin of the test Gitea."""
     settings = Settings(gitea_url=gitea_instance, gitea_token=gitea_token)
     with agent_session(GiteaClient(settings=settings)) as session:
         yield session
 
 
 @pytest.fixture
-def ssh_pubkey() -> str:
-    # Fresh temp dir per call so re-runs don't hit ssh-keygen's overwrite prompt.
-    path = Path(tempfile.mkdtemp()) / "key"
+def ssh_pubkey(tmp_path: Path) -> str:
+    path = tmp_path / "key"
     subprocess.run(
         ["ssh-keygen", "-t", "ed25519", "-f", str(path), "-N", "", "-q"],
         check=True,

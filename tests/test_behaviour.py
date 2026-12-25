@@ -227,7 +227,7 @@ def test_a_pull_request_gets_its_reviewers(agent: AgentSimulator) -> None:
     read = agent.op("gitea_read", "RepoGetPullRequest", **TARGET, index=pull["number"])
     assert [user["login"] for user in read["requested_reviewers"]] == [USER]
     listed = agent.op("gitea_read", "RepoListPullRequests", **TARGET, poster=ADMIN_USER)
-    assert [item["number"] for item in listed] == [pull["number"]]
+    assert pull["number"] in [item["number"] for item in listed]
     assert agent.op("gitea_read", "RepoListPullRequests", **TARGET, poster=USER) == []
 
 

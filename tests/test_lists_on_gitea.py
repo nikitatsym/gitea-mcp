@@ -6,7 +6,6 @@ cannot make, or makes one call at a time, is put into the database and the git r
 
 from __future__ import annotations
 
-import time
 from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
@@ -20,6 +19,7 @@ from conftest import (
     agent_session,
     in_container,
     sql,
+    wait_for_workflow_run,
 )
 
 from gitea_mcp import GiteaClient, Settings
@@ -30,6 +30,7 @@ REPO = "lists-repo"
 USER = "lists-user"
 PASSWORD = "Lists12345"
 TARGET = {"owner": ADMIN_USER, "repo": REPO}
+WITH_RUN = {"owner": ADMIN_USER, "repo": "lists-run"}
 MANY = 45  # more than the 30 rows that Gitea serves if it is not asked for a number
 
 
@@ -99,6 +100,18 @@ def commits(repo: int) -> list[str]:
     _commit(f"{REPO}.git", "history", [{"log.txt": str(i)} for i in range(120)])
     path = f"/data/git/repositories/{ADMIN_USER}/{REPO}.git"
     return in_container("git", "-C", path, "rev-list", "history", stdin="").splitlines()
+
+
+@pytest.fixture
+def run(agent: AgentSimulator) -> Iterator[int]:
+    """The only run of a repository of its own; no runner takes it."""
+    agent.op("gitea_write", "CreateCurrentUserRepo", name=WITH_RUN["repo"], auto_init=True, private=False)
+    try:
+        workflow = "on: push\njobs:\n  check:\n    runs-on: nobody\n    steps:\n      - run: echo\n"
+        agent.op("gitea_write", "RepoCreateFile", **WITH_RUN, filepath=".gitea/workflows/p.yml", content=workflow)
+        yield wait_for_workflow_run(agent, **WITH_RUN)["id"]
+    finally:
+        agent.op("gitea_delete", "RepoDelete", **WITH_RUN)
 
 
 def test_a_list_of_labels(agent: AgentSimulator, repo: int) -> None:
@@ -274,15 +287,9 @@ def test_stars_with_a_counter_that_is_off(agent: AgentSimulator, repo: int, coun
     assert [user["login"] for user in whole] == names
 
 
-def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSimulator, repo: int) -> None:
+def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSimulator, run: int) -> None:
     """The run of a deleted repository; Gitea takes it off the number on the page where it was."""
-    workflow = "on: push\njobs:\n  check:\n    runs-on: nobody\n    steps:\n      - run: echo\n"
-    agent.op("gitea_write", "RepoCreateFile", **TARGET, filepath=".gitea/workflows/p.yml", content=workflow)
-    deadline = time.monotonic() + 20
-    while not (runs := agent.op("gitea_read", "GetWorkflowRuns", **TARGET)["items"]):
-        assert time.monotonic() < deadline, "the push started no run"
-        time.sleep(0.2)
-    where = f"id = {runs[0]['id']}"
+    where = f"id = {run}"
     _copy_row("action_run", where, 4, index="`index` + n")
     _copy_row("action_run", where, 1, index="0", repo_id="987654321")
     _copy_row("action_run", where, 1, index="`index` + 9")
@@ -292,7 +299,7 @@ def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSi
         found = _walk(
             agent, "ListAdminWorkflowRuns", group="gitea_admin_read", limit=len(ids), key="id"
         )
-        own = _walk(agent, "GetWorkflowRuns", **TARGET, limit=2, key="id")
+        own = _walk(agent, "GetWorkflowRuns", **WITH_RUN, limit=2, key="id")
     finally:
         sql("DELETE FROM action_run WHERE repo_id = 987654321;")
 
@@ -301,17 +308,17 @@ def test_runs_that_gitea_leaves_out_of_the_page_and_of_the_number(agent: AgentSi
     assert {str(id_) for id_ in own} <= set(ids)
 
 
-def test_artifacts_beyond_the_first_30(agent: AgentSimulator, repo: int) -> None:
-    run = agent.op("gitea_read", "GetWorkflowRuns", **TARGET)["items"][0]["id"]
+def test_artifacts_beyond_the_first_30(agent: AgentSimulator, run: int) -> None:
     sql(
         "INSERT INTO action_artifact (run_id, repo_id, content_encoding, artifact_path, artifact_name, status)"
-        f" {_numbers(MANY)} SELECT {run}, {repo}, 'application/zip', 'a' || n, 'a' || n, 2 FROM s;"
+        f" {_numbers(MANY)} SELECT id, repo_id, 'application/zip', 'a' || n, 'a' || n, 2 FROM s, action_run"
+        f" WHERE id = {run};"
     )
     names = [f"a{n}" for n in range(1, MANY + 1)]
 
-    pages = _pages(agent, "GetArtifacts", **TARGET)
-    of_run = agent.op("gitea_read", "GetArtifactsOfRun", **TARGET, run=run)
-    walked = _walk(agent, "GetArtifactsOfRun", **TARGET, run=run, page=1, limit=20, key="name")
+    pages = _pages(agent, "GetArtifacts", **WITH_RUN)
+    of_run = agent.op("gitea_read", "GetArtifactsOfRun", **WITH_RUN, run=run)
+    walked = _walk(agent, "GetArtifactsOfRun", **WITH_RUN, run=run, page=1, limit=20, key="name")
 
     assert [[artifact["name"] for artifact in page["items"]] for page in pages] == [
         names[:20], names[20:40], names[40:],

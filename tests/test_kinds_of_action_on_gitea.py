@@ -7,10 +7,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
-from typing import Any
 
 import pytest
-from conftest import ADMIN_USER, AgentSimulator, file_text
+from conftest import ADMIN_USER, AgentSimulator, file_text, merge
 from mcp_plinth import ToolError
 
 pytestmark = pytest.mark.integration
@@ -102,17 +101,6 @@ def test_a_force_push_over_an_existing_branch(agent: AgentSimulator) -> None:
     assert _history(agent, "base") == base
 
 
-def _merge(agent: AgentSimulator, group: str, operation: str, **params: Any) -> str | None:
-    """The error of a merge, or None. Gitea checks a pull request anew when it gets to the last push."""
-    deadline = time.monotonic() + 30
-    while True:
-        answer = agent.outcome(group, operation, **REPO, do="merge", **params)
-        text = answer.content[0].text
-        if "Please try again later" not in text or time.monotonic() > deadline:
-            return text if answer.is_error else None
-        time.sleep(0.2)
-
-
 def test_a_merge_past_the_protection_of_a_branch(agent: AgentSimulator) -> None:
     agent.op(WRITE, "RepoCreateBranch", **REPO, new_branch_name="guarded", old_ref_name="main")
     agent.op(ADMIN, "RepoCreateBranchProtection", **REPO, rule_name="guarded", required_approvals=1)
@@ -120,18 +108,18 @@ def test_a_merge_past_the_protection_of_a_branch(agent: AgentSimulator) -> None:
     pull = agent.op(
         WRITE, "RepoCreatePullRequest", **REPO, title="t", head="change", base="guarded", body="<brief>b</brief>"
     )
-    index = pull["number"]
+    where = REPO | {"index": pull["number"]}
     before = _history(agent, "guarded")
 
-    refused = _merge(agent, EXECUTE, "RepoMergePullRequest", index=index)
+    refused = merge(agent, EXECUTE, "RepoMergePullRequest", **where)
     assert refused and "Does not have enough approvals" in refused
-    refused = _merge(agent, EXECUTE, "RepoMergePullRequest", index=index, force_merge=True)
+    refused = merge(agent, EXECUTE, "RepoMergePullRequest", **where, force_merge=True)
     assert refused and "force_merge - RepoForceMergePullRequest in gitea_admin_write" in refused
-    assert agent.op(READ, "RepoGetPullRequest", **REPO, index=index)["merged"] is False
+    assert agent.op(READ, "RepoGetPullRequest", **where)["merged"] is False
     assert _history(agent, "guarded") == before
 
-    assert _merge(agent, ADMIN, "RepoForceMergePullRequest", index=index) is None
+    assert merge(agent, ADMIN, "RepoForceMergePullRequest", **where) is None
 
-    assert agent.op(READ, "RepoGetPullRequest", **REPO, index=index)["merged"] is True
+    assert agent.op(READ, "RepoGetPullRequest", **where)["merged"] is True
     assert _texts(agent, "guarded") == {"new": "x"}
     assert _history(agent, "change")[0] in _history(agent, "guarded")
