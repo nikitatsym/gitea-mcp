@@ -305,6 +305,13 @@ def _answer(endpoint: Endpoint) -> dict[str, Any]:
     return resolve(answer_schema(endpoint))[1]
 
 
+def lists_of(operation: str) -> set[str]:
+    """The definitions whose objects the answer lists, itself or in one of its fields."""
+    answer = _answer(endpoint_of(operation))
+    fields = [answer, *(resolve(field)[1] for field in answer.get("properties", {}).values())]
+    return {resolve(field["items"])[0] for field in fields if field.get("type") == "array"}
+
+
 def page_defaults(operation: str) -> dict[str, int]:
     """What the server sends to a list in pages for the page inputs that a caller omits."""
     row, endpoint = TABLE[operation], endpoint_of(operation)

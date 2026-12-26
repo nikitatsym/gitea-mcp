@@ -294,7 +294,19 @@ _compact(
 
 
 # A list that covers several repositories: without the repository, a number or an id leads nowhere.
-_brief(functools.partial(slim_issues, repo=True), "IssueListBlocks", "IssueSearchIssues")
+_brief(
+    functools.partial(slim_issues, repo=True),
+    "IssueListBlocks",
+    "IssueListIssueDependencies",
+    "IssueSearchIssues",
+)
+# The operations on project columns take the id of an issue, not its number.
+_brief(
+    functools.partial(slim_issues, repo=True, global_id=True),
+    "OrgListProjectColumnIssues",
+    "RepoListProjectColumnIssues",
+    "UserCurrentListProjectColumnIssues",
+)
 _brief(functools.partial(slim_jobs, repo=True), "ListAdminWorkflowJobs")
 _brief(
     functools.partial(slim_workflow_runs, repo=True),

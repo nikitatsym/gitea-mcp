@@ -1668,7 +1668,8 @@
     {"name": "repo", "type": "string", "required": true},
     {"name": "index", "type": "int", "required": true, "doc": "index of the issue."},
     {"name": "page", "type": "int", "doc": "Page number, from 1: answers {items, next}, where `next` is the params of the next page, absent after the last. Omit for the whole list."},
-    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50}
+    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full objects; a brief one has the text of the <brief> tag of its body."}
    ]
   },
   "IssueListIssues": {
@@ -2513,7 +2514,8 @@
     {"name": "id", "type": "int", "required": true, "doc": "id of the project."},
     {"name": "column_id", "type": "int", "required": true, "doc": "id of the column."},
     {"name": "page", "type": "int", "doc": "Page number, from 1: answers {items, next}, where `next` is the params of the next page, absent after the last. Omit for the whole list."},
-    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50}
+    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full objects; a brief one has the text of the <brief> tag of its body."}
    ]
   },
   "OrgListProjectColumns": {
@@ -4252,7 +4254,8 @@
     {"name": "id", "type": "int", "required": true, "doc": "id of the project."},
     {"name": "column_id", "type": "int", "required": true, "doc": "id of the column."},
     {"name": "page", "type": "int", "doc": "Page number, from 1: answers {items, next}, where `next` is the params of the next page, absent after the last. Omit for the whole list."},
-    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50}
+    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full objects; a brief one has the text of the <brief> tag of its body."}
    ]
   },
   "RepoListProjectColumns": {
@@ -5198,7 +5201,8 @@
     {"name": "id", "type": "int", "required": true, "doc": "id of the project."},
     {"name": "column_id", "type": "int", "required": true, "doc": "id of the column."},
     {"name": "page", "type": "int", "doc": "Page number, from 1: answers {items, next}, where `next` is the params of the next page, absent after the last. Omit for the whole list."},
-    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50}
+    {"name": "limit", "type": "int", "doc": "Items per page, with `page` only; Gitea caps it, by default at 50.", "default": 50},
+    {"name": "brief", "type": "bool", "default": true, "doc": "false returns full objects; a brief one has the text of the <brief> tag of its body."}
    ]
   },
   "UserCurrentListProjectColumns": {

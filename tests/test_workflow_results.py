@@ -99,9 +99,10 @@ JOB = {
 RUN_URL = {"run_url": "https://gitea.example.com/api/v1/repos/me/proj/actions/runs/42"}
 ISSUE = {"number": 3, "title": "t", "state": "open", "brief": "b", "labels": [], "assignees": [], "updated_at": "u"}
 FULL_ISSUE = ISSUE | {
-    "body": "<brief>b</brief>", "milestone": None, "repository": {"id": 9, "full_name": "me/proj"},
+    "id": 11, "body": "<brief>b</brief>", "milestone": None, "repository": {"id": 9, "full_name": "me/proj"},
 }
 REPO_OF = {"owner": "me", "repo": "proj"}
+COLUMN = {"id": 1, "column_id": 2}
 
 
 @pytest.mark.parametrize(
@@ -118,6 +119,10 @@ REPO_OF = {"owner": "me", "repo": "proj"}
         ("RepoListPinnedIssues", REPO_OF, [FULL_ISSUE], ISSUE),
         ("IssueSearchIssues", {}, [FULL_ISSUE], {"repo": "me/proj"} | ISSUE),
         ("IssueListBlocks", REPO_OF | {"index": 1}, [FULL_ISSUE], {"repo": "me/proj"} | ISSUE),
+        ("IssueListIssueDependencies", REPO_OF | {"index": 1}, [FULL_ISSUE], {"repo": "me/proj"} | ISSUE),
+        ("OrgListProjectColumnIssues", {"org": "o"} | COLUMN, [FULL_ISSUE], {"repo": "me/proj", "id": 11} | ISSUE),
+        ("RepoListProjectColumnIssues", REPO_OF | COLUMN, [FULL_ISSUE], {"repo": "me/proj", "id": 11} | ISSUE),
+        ("UserCurrentListProjectColumnIssues", COLUMN, [FULL_ISSUE], {"repo": "me/proj", "id": 11} | ISSUE),
     ],
 )
 def test_a_short_row_can_be_found_again(operation, params, answer, short):

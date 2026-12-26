@@ -616,6 +616,7 @@ group = "gitea_read"
 
 [IssueListIssueDependencies]
 group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
 
 [IssueListIssues]
 group = "gitea_read"
@@ -892,6 +893,7 @@ group = "gitea_read"
 
 [OrgListProjectColumnIssues]
 group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
 
 [OrgListProjectColumns]
 group = "gitea_read"
@@ -1475,6 +1477,7 @@ extra.brief = { type = "bool", default = true, doc = "false returns full objects
 
 [RepoListProjectColumnIssues]
 group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
 
 [RepoListProjectColumns]
 group = "gitea_read"
@@ -1782,6 +1785,7 @@ group = "gitea_read"
 
 [UserCurrentListProjectColumnIssues]
 group = "gitea_read"
+extra.brief = { type = "bool", default = true, doc = "false returns full objects; a brief one has the text of the <brief> tag of its body." }
 
 [UserCurrentListProjectColumns]
 group = "gitea_read"

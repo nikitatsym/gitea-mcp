@@ -21,8 +21,8 @@ def _repo_of(row: dict) -> dict:
     return {"repo": row["repository"]["full_name"] if row.get("repository") else None}
 
 
-def _slim_issue(issue: dict, repo: bool) -> dict:
-    return (_repo_of(issue) if repo else {}) | {
+def _slim_issue(issue: dict, repo: bool, global_id: bool) -> dict:
+    return (_repo_of(issue) if repo else {}) | ({"id": issue.get("id")} if global_id else {}) | {
         "number": issue.get("number"),
         "title": issue.get("title"),
         "state": issue.get("state"),
@@ -33,10 +33,10 @@ def _slim_issue(issue: dict, repo: bool) -> dict:
     }
 
 
-def slim_issues(data, repo: bool = False) -> list:
-    """`repo` adds the repository of each."""
+def slim_issues(data, repo: bool = False, global_id: bool = False) -> list:
+    """`repo` adds the repository of each, `global_id` the id, which is not its number."""
     if isinstance(data, list):
-        return [_slim_issue(i, repo) for i in data]
+        return [_slim_issue(i, repo, global_id) for i in data]
     return data
 
 

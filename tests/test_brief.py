@@ -12,6 +12,8 @@ import httpx2
 import pytest
 from conftest import AgentSimulator, agent_session, mock_client
 from mcp_plinth import Server, ToolError
+from spec import TABLE, lists_of
+from test_lists import Gitea
 
 REPO = {"owner": "me", "repo": "proj"}
 OTHERS = {
@@ -21,6 +23,7 @@ OTHERS = {
     "RepoEditPullRequest": REPO | {"index": 1},
 }
 NEW = {"IssueCreateIssue", "RepoCreatePullRequest"}
+LISTS = [operation for operation in TABLE if lists_of(operation) & {"Issue", "PullRequest"}]
 
 
 @pytest.fixture(scope="module")
@@ -43,7 +46,7 @@ def servers() -> dict[str, Server[Any]]:
     ("body", "why"),
     [
         ("<brief>12345</brief>\n\ntext", None),
-        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are taken"),
+        ("<brief>123456</brief>", "the <brief> has 6 characters, at most 5 are allowed"),
         ("text", "must contain a <brief>summary</brief> of at most 5 characters"),
         ("<brief> </brief> text", "must contain a <brief>summary</brief> of at most 5 characters"),
         ("", "must contain a <brief>summary</brief> of at most 5 characters"),
@@ -66,16 +69,27 @@ def test_a_text_needs_a_brief_within_the_limit(servers, operation: str, body: st
         agent.text("gitea_write", operation, **params)
 
 
+def test_the_spec_names_the_lists_of_issues_and_of_pull_requests() -> None:
+    """The next test takes its operations from there, and would have none if they were not found."""
+    assert {"IssueListIssues", "OrgListProjectColumnIssues", "RepoListPullRequests"} <= set(LISTS)
+
+
 @pytest.mark.parametrize(("limit", "longest"), [("5", 5), ("0", 100)])
-def test_a_list_shows_the_brief_or_null(servers, monkeypatch, limit: str, longest: int) -> None:
+@pytest.mark.parametrize("operation", LISTS)
+def test_every_list_shows_the_brief_or_null(servers, monkeypatch, operation: str, limit: str, longest: int) -> None:
     monkeypatch.setenv("MCP_BRIEF_MAX", limit)
     bodies = ["<brief>\nb\n</brief>\n\ntext", "text", "<brief> </brief>", "", None, f"<brief>{'x' * 101}</brief>"]
-    rows = [{"number": number, "title": "t", "body": body} for number, body in enumerate(bodies)]
+    gitea = Gitea(operation, 0)
+    gitea.rows = [{"id": number, "title": "t", "body": body} for number, body in enumerate(bodies)]
+    where = {name: value for name, value in gitea.where.items() if name != "brief"}
 
-    with agent_session(mock_client(lambda _: httpx2.Response(200, json=rows)), servers[limit]) as agent:
-        listed = agent.op("gitea_read", "RepoListPinnedIssues", **REPO)
+    with agent_session(mock_client(gitea), servers[limit]) as agent:
+        short, full = (agent.op("gitea_read", operation, **where, **asked) for asked in ({}, {"brief": False}))
 
-    assert [row["brief"] for row in listed] == ["b", None, None, None, None, f"{'x' * longest}..."]
+    short, full = (answer["items"] if isinstance(answer, dict) else answer for answer in (short, full))
+    assert [row["brief"] for row in short] == ["b", None, None, None, None, f"{'x' * longest}..."]
+    assert not any("body" in row for row in short)
+    assert full == gitea.rows
 
 
 @pytest.mark.parametrize("operation", OTHERS)

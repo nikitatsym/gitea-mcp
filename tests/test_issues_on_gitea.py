@@ -182,11 +182,11 @@ def test_the_other_issue_is_in_the_same_repository_unless_another_is_named(agent
     near, distant = REPO | {"index": here}, far | {"index": there}
 
     def listed(operation: str, issue: dict[str, Any]) -> list[tuple[str, int]]:
-        rows = agent.op(READ, operation, **issue, brief=False) if operation == "IssueListBlocks" else agent.op(READ, operation, **issue)
-        return [(row["repository"]["name"], row["number"]) for row in rows]
+        return [(row["repo"], row["number"]) for row in agent.op(READ, operation, **issue)]
 
+    far_name, near_name = (f"{of['owner']}/{of['repo']}" for of in (far, REPO))
     agent.op(WRITE, make, **near, body_index=there, **where)
-    assert (listed(forward, near), listed(back, distant)) == ([(far["repo"], there)], [(REPO["repo"], here)])
+    assert (listed(forward, near), listed(back, distant)) == ([(far_name, there)], [(near_name, here)])
     blocked = near if make.endswith("Dependencies") else distant
     with pytest.raises(ToolError, match="^API 412 "):
         agent.op(WRITE, "IssueEditIssue", **blocked, state="closed")

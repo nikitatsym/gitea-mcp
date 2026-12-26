@@ -952,6 +952,8 @@ def test_a_project(
     with _gitea_error(404 if scope == "Repo" else 403):
         agent.op(WRITE, f"{scope}AddIssueToProjectColumn", **project, column_id=todo, issue_id=outside["id"])
     assert (issues(todo), saved("num_issues")) == ([inside["id"]], [1])
+    (row,) = agent.op(READ, f"{scope}ListProjectColumnIssues", **project, column_id=todo)
+    assert (row["repo"], row["number"], row["brief"]) == (f"{own['owner']}/{own['repo']}", inside["number"], "b")
     agent.op(WRITE, f"{scope}MoveProjectIssue", **project, **issue, column_id=done, sorting=0)
     assert (issues(todo), issues(done)) == ([], [inside["id"]])
     with _gitea_error(404):
