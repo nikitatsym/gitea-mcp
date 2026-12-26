@@ -57,7 +57,8 @@ AFTER_ERROR = {
         500,
         (
             "Gitea may have opened the pull request before the error, without some of the reviewers. Look for "
-            "it with RepoListPullRequests before the next try; RepoCreatePullReviewRequests adds reviewers."
+            "it with RepoListPullRequests before the next try. RepoGetPullRequest shows the users and teams that "
+            "are asked for a review, RepoCreatePullReviewRequests adds the others."
         ),
     ),
     "RepoEdit": (
