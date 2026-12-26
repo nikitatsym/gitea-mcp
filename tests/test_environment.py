@@ -1,4 +1,4 @@
-"""The integration tests go to the Gitea of tests/.env, whatever server the environment names; nobody else gets there."""
+"""The tests take nothing from the environment: they go to the Gitea of tests/.env, and nobody else gets there."""
 
 from __future__ import annotations
 
@@ -19,17 +19,21 @@ from gitea_mcp.server import server
 def test_probe(agent, gitea_instance, gitea_token):
     assert (gitea_instance, gitea_token) == ("http://test.invalid", "test")
     assert (server.get_client().base_url, server.get_client().token) == ("", "")
+    assert "body" in agent.schema("gitea_write", "IssueCreateIssue")["required"]
 """
 
 
+LIVE = {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live", "MCP_GITEA_BRIEF_MAX": "0"}
+
+
 def _probe(directory: Path) -> subprocess.CompletedProcess[str]:
-    """Run an integration test beside a copy of conftest.py, with a live server in the environment."""
+    """Run an integration test beside a copy of conftest.py, with the settings of a live server in the environment."""
     shutil.copy(TESTS_DIR / "conftest.py", directory)
     (directory / "test_probe.py").write_text(PROBE)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-m", "integration", str(directory)],
         cwd=directory,
-        env=os.environ | {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live", "PYTHONPATH": str(TESTS_DIR)},
+        env=os.environ | LIVE | {"PYTHONPATH": str(TESTS_DIR)},
         capture_output=True,
         text=True,
         check=False,

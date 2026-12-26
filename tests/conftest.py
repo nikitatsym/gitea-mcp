@@ -21,6 +21,12 @@ from gitea_mcp import GiteaClient, Settings
 from gitea_mcp.config import set_allow_public
 from gitea_mcp.server import build, server
 
+# The tests create and delete data, and the environment may name a live server. So only tests/.env says
+# where they go, and the server's own client, which reads the environment, finds nothing. The limit of
+# a <brief> is in the schemas, so it has to go before they are built.
+for _name in [name for name in os.environ if name.lower() in {*Settings.model_fields, "mcp_gitea_brief_max"}]:
+    del os.environ[_name]
+
 # All tests see the schemas of a server without --allow-public; the calls follow the flag of the moment.
 build()
 
@@ -38,11 +44,7 @@ def _read_env_file() -> dict[str, str]:
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
 
-# The tests create and delete data, and the environment may name a live server. So only the file
-# says where they go, and the server's own client, which reads the environment, finds nothing.
 TEST_GITEA = _read_env_file()
-for _name in [name for name in os.environ if name.lower() in Settings.model_fields]:
-    del os.environ[_name]
 
 
 @pytest.hookimpl(trylast=True)  # after pytest's own -m deselection prunes items
