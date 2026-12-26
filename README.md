@@ -2,8 +2,8 @@
 
 An MCP server for Gitea: repositories and files, issues and pull requests,
 releases, wikis, projects, CI, organizations and the administration of the
-instance. It works with a personal access token and can do whatever the token
-allows. By default it refuses to make public repositories and organizations.
+instance. It works with a personal access token and has the permissions of that
+token. By default it refuses to make public repositories and organizations.
 
 It is tested with the Gitea release in `tests/docker-compose.yml`, not with others.
 
@@ -94,8 +94,8 @@ gitea_write(operation="IssueCreateIssue", params={"owner": "alice", "repo": "x",
 Operations and params have Gitea's own names, except where those mislead. An unknown param or a value of a
 wrong type is an error.
 
-The server also refuses calls of which it knows that Gitea would skip a part and still answer with success,
-and the error says what to pass. It does not know all of them, so read back a change that matters.
+The server also refuses some calls that Gitea would carry out only in part, and the error says what to pass.
+It does not refuse all of them, and Gitea may still answer with success, so read back a change that matters.
 
 To wait for CI, `WorkflowRunsWait` takes a run or a pushed commit. It holds the call until the runs end, for
 up to 9 minutes, and returns their jobs with the last lines of the failed logs.
@@ -111,6 +111,10 @@ gitea_read(operation="IssueListLabels", params={"owner": "alice", "repo": "x", "
 
 Without `next` the list has ended. Long lists, such as those of issues, commits and CI runs, always come in
 pages. Many lists have short rows; `brief` = false returns full ones.
+
+Of a few lists Gitea does not tell the end for certain, and their `schema` says more:
+`IssueGetCommentsAndTimeline` can stop early, and with `page` it has a `next` even after the end;
+`UserListStarred` and `UserCurrentListStarred` can miss the last repositories.
 
 ### Files
 
@@ -129,16 +133,16 @@ A host can pass files [by links](https://github.com/nikitatsym/mcp-plinth/blob/m
   inside JSON.
 - The text of a file in a commit, such as `content` of `RepoCreateFile`, is a plain param.
 - The answers of `RepoGetContents` and of the operations that commit files have no content, but Gitea sends
-  it, even for a file that is only renamed. The server holds it in memory until it has dropped it: by
-  default at most 10 MiB of each file, of 30 files and about 100 MiB in all. `RepoGetContentsExt` gets the
-  metadata alone.
+  it, even for a file that is only renamed. The server holds the whole answer in memory, and what it parses
+  from it besides. With Gitea's default limits an answer has at most 30 files of 10 MiB each and about
+  100 MiB of base64 in all. `RepoGetContentsExt` gets the metadata alone.
 - The token goes only to `GITEA_URL`, not to a storage that Gitea redirects to.
 
 ### Errors
 
-A refusal says what is wrong: with the params, or an HTTP error of Gitea, or that Gitea does not answer. If
-Gitea may have made a part of the change before an error, the message says so for `IssueEditIssue`,
-`RepoEdit`, `RepoEditPullRequest` and `RepoCreatePullRequest`.
+A refusal says what is wrong: with the params, or an HTTP error of Gitea, or that Gitea does not answer. An
+HTTP error of `IssueEditIssue`, `RepoEdit`, `RepoEditPullRequest` or `RepoCreatePullRequest` also says if a
+part of the change may have been made. A broken connection does not tell that: read back what you changed.
 
 A crash is a bug, a wrong setup or an answer that the server cannot read. The agent gets the traceback, with
 what looks like a credential masked; [more on reports](https://github.com/nikitatsym/mcp-plinth/blob/main/docs/errors.md).
