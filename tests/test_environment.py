@@ -23,7 +23,7 @@ def test_probe(agent, gitea_instance, gitea_token):
 """
 
 
-LIVE = {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live", "MCP_GITEA_BRIEF_MAX": "0"}
+LIVE = {"GITEA_URL": "http://live.invalid", "GITEA_TOKEN": "live", "MCP_BRIEF_MAX": "0"}
 
 
 def _probe(directory: Path) -> subprocess.CompletedProcess[str]:

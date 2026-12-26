@@ -1,14 +1,8 @@
 """The short forms of what Gitea answers."""
 
-import re
 from collections.abc import Collection
 
-_BRIEF_RE = re.compile(r"<brief>(.*?)</brief>", re.DOTALL)
-
-
-def brief_of(body: str | None) -> str | None:
-    found = _BRIEF_RE.search(body or "")
-    return found.group(1).strip() if found else None
+from mcp_plinth import brief_of
 
 
 def slim_entries(data):

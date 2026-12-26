@@ -12,7 +12,15 @@ from importlib.resources import files
 from types import GenericAlias
 from typing import Annotated, Any, ClassVar, Literal, Self
 
-from mcp_plinth import UNSET, APIError, Group, InputFile, Operation
+from mcp_plinth import (
+    UNSET,
+    APIError,
+    Group,
+    InputFile,
+    Operation,
+    brief_max,
+    with_brief,
+)
 from pydantic import (
     AfterValidator,
     AwareDatetime,
@@ -25,10 +33,9 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails, InitErrorDetails, PydanticCustomError
 
-from .config import NOT_PUBLIC, allow_public, brief_max
+from .config import NOT_PUBLIC, allow_public
 from .core import get_client
 from .hooks import AFTER, AFTER_ERROR, BEFORE, LOGIN
-from .prepare import brief_of
 from .wire import Binding, Input, call
 from .wire import Field as WireField
 
@@ -102,18 +109,6 @@ def _every_key(keys: list[str], advice: str, value: dict[str, Any]) -> dict[str,
     if missing := [key for key in keys if key not in value]:
         what = {"missing": ", ".join(missing), "advice": advice}
         raise PydanticCustomError("every_key", "misses {missing}: {advice}", what)
-    return value
-
-
-def _with_brief(longest: int, value: str) -> str:
-    brief = brief_of(value)
-    if not brief:
-        raise PydanticCustomError(
-            "no_brief", "must contain a <brief>summary</brief> of at most {longest} characters", {"longest": longest}
-        )
-    if len(brief) > longest:
-        sizes = {"length": len(brief), "longest": longest}
-        raise PydanticCustomError("long_brief", "the <brief> has {length} characters, at most {longest} are taken", sizes)
     return value
 
 
@@ -209,12 +204,9 @@ class _Models:
             kind = Annotated[kind, AfterValidator(functools.partial(_every_key, keys, advice))]
             extra["required"] = keys
         if when := field.get("brief"):
-            told = "Lists show the <brief>summary</brief> in it, if there is one."
-            if longest := brief_max():
-                kind = Annotated[kind, AfterValidator(functools.partial(_with_brief, longest))]
-                required = when == "always"
-                told = f"Include a <brief>summary</brief> of at most {longest} characters, which lists show."
-            doc = f"{doc} {told}"
+            text = with_brief(field["doc"])
+            kind, doc = Annotated[kind, text], text.description
+            required |= when == "always" and brief_max() > 0
         if limit := _limit(field):
             extra["const"] = limit["is"]
             doc = f"{doc or ''} Must be {json.dumps(limit['is'])}: {NOT_PUBLIC}.".lstrip()

@@ -13,7 +13,7 @@ import httpx2
 import pytest
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 from mcp.types import CallToolResult
-from mcp_plinth import ROOT, LocalFiles, ToolError, use_files
+from mcp_plinth import ROOT, LocalFiles, Server, ToolError, use_files
 from mcp_plinth.testing import Session, connect
 from spec import undeclared
 
@@ -24,7 +24,7 @@ from gitea_mcp.server import build, server
 # The tests create and delete data, and the environment may name a live server. So only tests/.env says
 # where they go, and the server's own client, which reads the environment, finds nothing. The limit of
 # a <brief> is in the schemas, so it has to go before they are built.
-for _name in [name for name in os.environ if name.lower() in {*Settings.model_fields, "mcp_gitea_brief_max"}]:
+for _name in [name for name in os.environ if name.lower() in {*Settings.model_fields, "mcp_brief_max"}]:
     del os.environ[_name]
 
 # All tests see the schemas of a server without --allow-public; the calls follow the flag of the moment.
@@ -106,7 +106,7 @@ class AgentSimulator:
 
 
 @contextmanager
-def agent_session(client: GiteaClient) -> Iterator[AgentSimulator]:
+def agent_session(client: GiteaClient, server: Server[Any] = server) -> Iterator[AgentSimulator]:
     """An agent whose session lives in a background event loop, so that tests stay synchronous.
 
     Whatever the test looks at, every request of the server has to be one that Gitea's spec declares.

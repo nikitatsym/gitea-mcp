@@ -23,7 +23,7 @@
 #   not_with  other inputs that Gitea does not combine with this one
 #   unless_public { is = value }: without --allow-public refuse another value, and with
 #             `required = true` an omission too
-#   brief     refuse a text without a <brief>, unless MCP_GITEA_BRIEF_MAX is 0: "always", so that the
+#   brief     refuse a text without a <brief>, unless MCP_BRIEF_MAX is 0: "always", so that the
 #             text is needed, or "if given"
 #   schema    the body of an operation whose handler reads one that the spec does not declare
 #   query     the JSON type of a query input that the handler reads and the spec does not declare

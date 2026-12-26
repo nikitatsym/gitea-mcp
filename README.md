@@ -39,7 +39,7 @@ With `--refresh` every start takes the latest release.
 |---|---|
 | `GITEA_URL` | Needed. The address of Gitea |
 | `GITEA_TOKEN` | Needed. The access token |
-| `MCP_GITEA_BRIEF_MAX` | Lists of issues and pull requests show the `<brief>summary</brief>` of a text in the place of the text, so a new text needs one. This is its limit in characters, 100 by default; with 0 no text needs one |
+| `MCP_BRIEF_MAX` | Lists of issues and pull requests show the `<brief>summary</brief>` of a text in the place of the text, so a new text needs one. This is its limit in characters, 100 by default; with 0 no text needs one |
 | `SENTRY_DSN` or `GLITCHTIP_DSN` | Where [crashes](#errors) are reported. Without it they are only logged |
 
 `--allow-public` after `gitea-mcp` in `args` lets the agent make public repositories and

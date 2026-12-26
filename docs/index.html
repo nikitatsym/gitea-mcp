@@ -179,7 +179,7 @@ function briefMax(input) {
 function configuration() {
   const env = { GITEA_URL: giteaUrl(byId("url").value.trim()), GITEA_TOKEN: "YOUR_API_TOKEN" };
   const brief = briefMax(byId("brief"));
-  if (brief !== "100") env.MCP_GITEA_BRIEF_MAX = brief;
+  if (brief !== "100") env.MCP_BRIEF_MAX = brief;
   const args = ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/gitea-mcp/simple", "gitea-mcp"];
   if (byId("public").checked) args.push("--allow-public");
   return { mcpServers: { gitea: { command: "uvx", args, env } } };
