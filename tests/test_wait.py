@@ -42,6 +42,8 @@ def _wait(script: dict[str, list[Any]], **params: Any) -> tuple[Any, list[str]]:
             return httpx2.Response(404, json={"message": f"no {path}"})
         answers = script[path]
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(answer, Exception):
+            raise answer
         if isinstance(answer, str):
             return httpx2.Response(200, text=answer)
         return httpx2.Response(200, json=answer)
@@ -68,6 +70,29 @@ def test_a_run_is_awaited_and_its_failed_jobs_come_with_log_tails() -> None:
     assert [job["id"] for job in answer["enrichment"]["jobs"]] == [1, 2]
     assert answer["enrichment"]["failed_logs"] == {"2": "two\nthree"}
     assert paths.count("/actions/runs/7") == 2
+
+
+@pytest.mark.parametrize(
+    ("log", "why"),
+    [
+        ({}, "API 404 GET /repos/me/proj/actions/jobs/2/logs: "),
+        ({"/actions/jobs/2/logs": [httpx2.ReadTimeout("slow")]}, f"GET {REPO}/actions/jobs/2/logs failed: ReadTimeout: slow"),
+    ],
+)
+def test_a_log_that_cannot_be_read_does_not_cost_those_of_the_other_jobs(log: dict[str, Any], why: str) -> None:
+    script = {
+        "/actions/runs/7": [_run(7, "completed", "failure")],
+        "/actions/runs/7/jobs": [{"jobs": [{"id": i, "name": f"job{i}", "conclusion": "failure"} for i in (1, 2, 3, 4)]}],
+        "/actions/jobs/1/logs": ["one"],
+        "/actions/jobs/3/logs": ["three"],
+    }
+
+    answer, _ = _wait(script | log, run=7)
+
+    assert answer["finished"] is True
+    assert answer["enrichment"]["failed_logs"] == {"1": "one", "3": "three"}
+    assert answer["enrichment_error"].startswith(f"no log of job 2 (job2): {why}")
+    assert "; no log of job 4 (job4): API 404 GET /repos/me/proj/actions/jobs/4/logs: " in answer["enrichment_error"]
 
 
 def test_a_commit_is_awaited_until_its_runs_appear_and_all_of_them_end() -> None:

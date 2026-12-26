@@ -4,7 +4,8 @@ import math
 import time
 from typing import Annotated, Any
 
-from mcp_plinth import UNSET, ToolError, Unset, wait_until_done
+import httpx2
+from mcp_plinth import UNSET, APIError, ToolError, Unset, error_text, wait_until_done
 from pydantic import Field
 
 from .core import get_client, gitea_read, server
@@ -38,10 +39,11 @@ async def workflow_runs_wait(
 ) -> dict[str, Any]:
     """Wait up to 9 minutes for CI to end, by run or by commit; pass one of the two.
 
-    `result` lists the runs, `enrichment` has their jobs and the logs of the failed jobs. If
-    `finished` is false, call again with the same parameters. A commit that starts no workflow
-    within a minute ends the wait with an empty `result`. A run with the status `waiting` also
-    ends it: the run is held until ApproveWorkflowRun."""
+    `result` lists the runs, `enrichment` has their jobs and the logs of the failed jobs;
+    `enrichment_error` names the jobs whose log could not be read. If `finished` is false, call
+    again with the same parameters. A commit that starts no workflow within a minute ends the wait
+    with an empty `result`. A run with the status `waiting` also ends it: the run is held until
+    ApproveWorkflowRun."""
     if (run is UNSET) == (head_sha is UNSET):
         raise ToolError("pass either run or head_sha")
     client = get_client()
@@ -72,17 +74,28 @@ async def workflow_runs_wait(
             "The repository may have no CI for such a push."
         )
 
+    def add_logs(failed: list[dict[str, Any]], logs: dict[int, str]) -> None:
+        """If a log cannot be read, read those of the jobs behind it before the error."""
+        for place, job in enumerate(failed, 1):
+            try:
+                text = client.get_text(f"{base}/actions/jobs/{job['id']}/logs")
+            except (APIError, httpx2.HTTPError) as exc:
+                unread = f"no log of job {job['id']} ({job['name']}): {error_text(exc)}"
+                try:
+                    add_logs(failed[place:], logs)
+                except ToolError as others:
+                    raise ToolError(f"{unread}; {others}") from others
+                raise ToolError(unread) from exc
+            logs[job["id"]] = "\n".join(text.splitlines()[-log_tail:])
+
     def add_jobs(runs: list[dict[str, Any]], extras: dict[str, Any]) -> None:
         jobs = extras["jobs"] = []
         for ended in runs:
             found = client.paginate(f"{base}/actions/runs/{ended['id']}/jobs", items="jobs")
             jobs += [slim_job(job) for job in found]
         if log_tail:
-            logs = extras["failed_logs"] = {}
-            for job in jobs:
-                if job["conclusion"] == "failure":
-                    text = client.get_text(f"{base}/actions/jobs/{job['id']}/logs")
-                    logs[job["id"]] = "\n".join(text.splitlines()[-log_tail:])
+            extras["failed_logs"] = {}
+            add_logs([job for job in jobs if job["conclusion"] == "failure"], extras["failed_logs"])
 
     return await wait_until_done(
         poll=poll,
