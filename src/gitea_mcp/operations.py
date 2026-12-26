@@ -42,8 +42,15 @@ _SCALARS: dict[str, Any] = {
 }
 
 
-# How JSON Schema says that a value is not empty; 0 is the empty integer.
-_NOT_EMPTY = {"string": "minLength", "int": "minimum", "list": "minItems", "any": "minItems", "map": "minProperties"}
+# How JSON Schema says that a value is not empty; 0 is the empty integer, false the empty boolean.
+_NOT_EMPTY: dict[str, dict[str, Any]] = {
+    "string": {"minLength": 1},
+    "int": {"minimum": 1},
+    "bool": {"const": True},
+    "list": {"minItems": 1},
+    "any": {"minItems": 1},
+    "map": {"minProperties": 1},
+}
 _RULES = {"needed_if", "only_if", "on_if", "not_with", "unless_public"}
 
 
@@ -80,7 +87,7 @@ class _Params(_Object):
 def _not_empty(advice: str, value: Any) -> Any:
     if value:
         return value
-    what = "0" if value == 0 else "empty"
+    what = json.dumps(value) if isinstance(value, int) else "empty"
     raise PydanticCustomError("empty", "must not be {what}: {advice}", {"what": what, "advice": advice})
 
 
@@ -194,7 +201,7 @@ class _Models:
         extra: dict[str, Any] = {}
         if advice := field.get("empty"):
             kind = Annotated[kind, AfterValidator(functools.partial(_not_empty, advice))]
-            extra[_NOT_EMPTY[type_ if isinstance(type_, str) else next(iter(type_))]] = 1
+            extra |= _NOT_EMPTY[type_ if isinstance(type_, str) else next(iter(type_))]
         if max_bytes := field.get("max_bytes"):
             kind = Annotated[kind, AfterValidator(functools.partial(_not_larger, max_bytes))]
         if advice := field.get("every_key"):

@@ -52,8 +52,9 @@ def _object(
         required = field.required or limit.get("required", False) or field.brief == "always"
         if (name in seen.get("required", [])) != required:
             problems.append(f"{where}.{name}: required should be {required}")
-        if shown.get("const") != limit.get("is"):
-            problems.append(f"{where}.{name}: const should be {limit.get('is')}")
+        const = limit.get("is", field.schema.get("const"))
+        if shown.get("const") != const:
+            problems.append(f"{where}.{name}: const should be {const}")
         # Those of a list in pages are the server's own, see test_lists.py.
         if shown.get("default") != field.default and name not in ("page", "limit", "per_page"):
             problems.append(f"{where}.{name}: default should be {field.default}")

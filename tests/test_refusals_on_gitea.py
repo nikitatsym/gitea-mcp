@@ -422,6 +422,7 @@ def test_a_refused_edit_of_a_pull_request_changes_no_other_field(agent: AgentSim
         ({"state": "close"}, "state - Input should be"),
         ({"milestone": 99999}, "has no milestone 99999, and nothing was changed"),
         ({"due_date": "2032-01-01T00:00:00Z", "unset_due_date": True}, "pass either due_date or unset_due_date"),
+        ({"unset_due_date": False}, "unset_due_date - must not be false"),
     ]:
         with pytest.raises(ToolError, match=why):
             agent.op(WRITE, "RepoEditPullRequest", **pull, title="other", **bad)

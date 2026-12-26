@@ -251,6 +251,7 @@ REFUSED = [
         "IssueEditIssue", REPO | {"index": 1, "due_date": "2026-01-31T00:00:00Z", "unset_due_date": True},
         "pass either due_date or unset_due_date, not both",
     ),
+    ("IssueEditIssue", REPO | {"index": 1, "unset_due_date": False}, "unset_due_date - must not be false: omit it"),
     ("IssueCreateIssueBlocking", REPO | {"index": 1}, "body_index - Field required"),
     # Settings of a repository.
     ("RepoEdit", REPO | {"external_wiki": {"external_wiki_url": "https://x.test"}}, "external_wiki is taken only if has_wiki is true"),
@@ -285,6 +286,7 @@ REFUSED = [
         "RepoEditPullRequest", REPO | {"index": 1, "due_date": "2026-01-31T00:00:00Z", "unset_due_date": True},
         "pass either due_date or unset_due_date, not both",
     ),
+    ("RepoEditPullRequest", REPO | {"index": 1, "unset_due_date": False}, "unset_due_date - must not be false: omit it"),
     ("IssueEditMilestone", REPO | {"id": "1", "title": ""}, "title - must not be empty: "),
     ("IssueEditIssue", REPO | {"index": 1, "title": ""}, "title - must not be empty: "),
     ("UpdateRepoVariable", REPO | {"variablename": "V", "value": "1", "description": "", "name": ""}, "name - must not be empty: "),

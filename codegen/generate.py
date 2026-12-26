@@ -504,7 +504,8 @@ class Generator:
             doc.append(f"All of them are needed: {advice}")
         if advice := schema.get("x-empty"):
             field["empty"] = advice
-            doc.append(f"Not {0 if field['type'] == 'int' else 'empty'}: {advice}")
+            empty = {"integer": "0", "boolean": "false"}.get(schema["type"], "empty")
+            doc.append(f"Not {empty}: {advice}")
         if max_bytes := schema.get("x-max_bytes"):
             field["max_bytes"] = max_bytes
             doc.append(f"At most {max_bytes} bytes")

@@ -1429,7 +1429,7 @@
     {"name": "ref", "type": "string", "doc": "The branch or tag that the issue belongs to, as a full ref such as refs/heads/main; \"\" for none."},
     {"name": "state", "type": {"enum": ["open", "closed"]}},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "Not empty: omit it to keep the title."},
-    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."}
+    {"name": "unset_due_date", "type": "bool", "empty": "omit it to keep the date", "doc": "true removes the due date. Not false: omit it to keep the date."}
    ],
    "closed": [
     {"name": "assignee", "why": "Gitea deprecates it: use assignees."}
@@ -3622,7 +3622,7 @@
     {"name": "milestone", "type": "int", "empty": "IssueEditIssue with milestone = 0 takes a pull request off its milestone", "doc": "The ID of a milestone from IssueGetMilestonesList, not its title. An unknown one refuses the call. Not 0: IssueEditIssue with milestone = 0 takes a pull request off its milestone."},
     {"name": "state", "type": {"enum": ["open", "closed"]}, "doc": "The new state for the pull request."},
     {"name": "title", "type": "string", "empty": "omit it to keep the title", "doc": "The new title for the pull request. Not empty: omit it to keep the title."},
-    {"name": "unset_due_date", "type": "bool", "doc": "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."}
+    {"name": "unset_due_date", "type": "bool", "empty": "omit it to keep the date", "doc": "true removes the due date. Not false: omit it to keep the date."}
    ]
   },
   "RepoEditRelease": {

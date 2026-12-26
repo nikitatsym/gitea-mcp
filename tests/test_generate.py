@@ -388,6 +388,7 @@ def test_a_list_takes_items_of_one_of_the_amended_types(monkeypatch, items) -> N
         ),
         ({"type": "string"}, {"empty": "omit it"}, " ", "", "field - must not be empty: omit it"),
         ({"type": "integer"}, {"empty": "omit it"}, -1, 0, "field - must not be 0: omit it"),
+        ({"type": "boolean"}, {"empty": "omit it"}, True, False, "field - must not be false: omit it"),
         (
             {"type": "array", "items": {"type": "string"}}, {"empty": "omit it"},
             [""], [], "field - must not be empty: omit it",

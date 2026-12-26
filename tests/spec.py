@@ -180,7 +180,13 @@ def resolve(schema: dict[str, Any]) -> tuple[str, dict[str, Any]]:
 
 
 # How a schema says that a value of each type is not empty.
-_NOT_EMPTY = {"string": "minLength", "integer": "minimum", "array": "minItems", "object": "minProperties"}
+_NOT_EMPTY: dict[str, dict[str, Any]] = {
+    "string": {"minLength": 1},
+    "integer": {"minimum": 1},
+    "boolean": {"const": True},
+    "array": {"minItems": 1},
+    "object": {"minProperties": 1},
+}
 
 
 def _amended_type(schema: dict[str, Any], amended: dict[str, Any]) -> dict[str, Any]:
@@ -197,7 +203,7 @@ def _amended_type(schema: dict[str, Any], amended: dict[str, Any]) -> dict[str, 
         schema = schema | {"propertyNames": {"enum": amended["keys"]}}
     if "every_key" in amended:
         schema = schema | {"required": amended["keys"]}
-    return schema | {_NOT_EMPTY[schema["type"]]: 1} if "empty" in amended else schema
+    return schema | _NOT_EMPTY[schema["type"]] if "empty" in amended else schema
 
 
 def _input(

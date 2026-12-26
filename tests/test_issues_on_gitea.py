@@ -105,6 +105,7 @@ def test_an_edit_keeps_what_it_does_not_name(agent: AgentSimulator, full: dict[s
         ({"body": "no summary"}, "must contain a <brief>"),
         ({"assignee": ADMIN_USER}, "assignee - Gitea deprecates it: use assignees"),
         ({"state": "close"}, "state - Input should be"),
+        ({"unset_due_date": False}, "unset_due_date - must not be false"),
     ]:
         with pytest.raises(ToolError, match=why) as refusal:
             agent.op(WRITE, "IssueEditIssue", **issue, title="other", **given)

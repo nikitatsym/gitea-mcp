@@ -104,6 +104,8 @@ def _steering(fields: list[Input]) -> dict[str, Any]:
 def _few(schema: dict[str, Any]) -> list[Any]:
     """The values of a type that has few of them, [] for another one."""
     target = resolve(schema)[1]
+    if "const" in target:
+        return [target["const"]]
     return [False, True] if target.get("type") == "boolean" else target.get("enum", [])
 
 

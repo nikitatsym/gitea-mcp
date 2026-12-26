@@ -13,7 +13,7 @@
 #             map, those of its items
 #   keys      the same for the keys of a map
 #   every_key refuse a map without some of `keys`, with this advice
-#   empty     refuse "", 0, [] and {}, with this advice
+#   empty     refuse "", 0, false, [] and {}, with this advice
 #   default   what the server sends for an omitted input, where the handler would take another value
 #   filled    the same where the value has to be found out: its name for callers; hooks.py finds it
 #   needed_if { other = [values] }: refuse a call without the input if `other` has one of the values;
@@ -476,7 +476,9 @@ empty = "omit it to keep the title"
 reason = "The handler ignores an empty one (routers/api/v1/repo/issue.go)."
 
 [EditIssueOption.unset_due_date]
-doc = "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."
+empty = "omit it to keep the date"
+reason = "The handler fails on false after it has changed the other fields (routers/api/v1/repo/issue.go)."
+doc = "true removes the due date."
 
 [EditLabelOption.color]
 doc = "Hex color of 6 or 3 digits, with or without #."
@@ -532,7 +534,9 @@ empty = "omit it to keep the title"
 reason = "The handler ignores an empty one (routers/api/v1/repo/pull.go)."
 
 [EditPullRequestOption.unset_due_date]
-doc = "true removes the due date. Do not pass false: Gitea fails on it after changing the other fields."
+empty = "omit it to keep the date"
+reason = "The handler fails on false after it has changed the other fields (routers/api/v1/repo/pull.go)."
+doc = "true removes the due date."
 
 [EditReleaseOption.body]
 empty = "omit it to keep the text; Gitea cannot remove it"
