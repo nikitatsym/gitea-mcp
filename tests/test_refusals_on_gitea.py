@@ -554,6 +554,14 @@ def test_a_repository_as_the_descriptions_say(agent: AgentSimulator) -> None:
         found = edit(allow_squash_merge=False)
         assert (found["has_pull_requests"], found["default_merge_style"]) == (True, "merge")
 
+        # Before the commit below: Gitea changes `updated_at` again some time after a push.
+        none = {"allow_merge_update": False, "allow_rebase_update": False}
+        for bad, why in [
+            (none, "allow_merge_update and allow_rebase_update are both false"),
+            ({"allow_merge_update": False, "default_update_style": "merge"}, "default_update_style is 'merge', which"),
+        ]:
+            _refused(agent, lambda: agent.op(READ, "RepoGet", **own), why, "RepoEdit", **own, description="lost", **bad)
+
         text = "on: workflow_dispatch\njobs:\n  j:\n    runs-on: nobody\n    steps:\n      - run: 'true'\n"
         agent.op(WRITE, "RepoCreateFile", **own, filepath=".gitea/workflows/w.yml", content=text)
         workflow = own | {"workflow_id": "w.yml"}
@@ -564,12 +572,6 @@ def test_a_repository_as_the_descriptions_say(agent: AgentSimulator) -> None:
             states.append(agent.op(READ, "ActionsGetWorkflow", **workflow)["state"])
         assert states == ["disabled_manually", "active"]
 
-        none = {"allow_merge_update": False, "allow_rebase_update": False}
-        for bad, why in [
-            (none, "allow_merge_update and allow_rebase_update are both false"),
-            ({"allow_merge_update": False, "default_update_style": "merge"}, "default_update_style is 'merge', which"),
-        ]:
-            _refused(agent, lambda: agent.op(READ, "RepoGet", **own), why, "RepoEdit", **own, description="lost", **bad)
         # Whether this fits, only the settings that Gitea has can tell.
         with pytest.raises(ToolError, match="(?s)API 400 PATCH .*Gitea may have applied a part of this change"):
             edit(description="kept", allow_merge_update=False)
