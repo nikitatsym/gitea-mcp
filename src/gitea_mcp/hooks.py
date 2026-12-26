@@ -133,6 +133,24 @@ def attachment_keeps_its_name(values: Values) -> None:
 
 
 @before("RepoEdit")
+def a_way_to_update_pull_requests_is_left(values: Values) -> None:
+    """Gitea checks this only after it has saved other fields, and not at all if it turns pull requests off."""
+    if values.get("has_pull_requests") is False:
+        return
+    forbidden = [style for style in ("merge", "rebase") if values.get(f"allow_{style}_update") is False]
+    if len(forbidden) == 2:
+        raise ToolError(
+            "allow_merge_update and allow_rebase_update are both false, and nothing was changed: "
+            "Gitea needs one of the two to be allowed"
+        )
+    if (default := values.get("default_update_style")) in forbidden:
+        raise ToolError(
+            f"default_update_style is {default!r}, which allow_{default}_update = false forbids, and nothing "
+            "was changed. Pass the other style, or allow this one"
+        )
+
+
+@before("RepoEdit")
 def nothing_is_skipped(values: Values) -> None:
     mirror = {"mirror_interval", "mirror_username", "mirror_password", "mirror_token", "enable_prune"}
     branch, of_mirror = values.get("default_branch"), values.keys() & mirror

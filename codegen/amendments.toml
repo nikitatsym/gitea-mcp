@@ -567,7 +567,7 @@ doc = "The merge style that a pull request offers first."
 [EditRepoOption.default_update_style]
 enum = ["merge", "rebase"]
 reason = "The handler refuses an unknown one only after it has changed the name and other fields (routers/api/v1/repo/repo.go)."
-doc = "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it."
+doc = "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it. A call that forbids the present default has to name the other one here."
 
 [EditRepoOption.enable_prune]
 doc = "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."

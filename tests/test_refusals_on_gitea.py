@@ -564,10 +564,20 @@ def test_a_repository_as_the_descriptions_say(agent: AgentSimulator) -> None:
             states.append(agent.op(READ, "ActionsGetWorkflow", **workflow)["state"])
         assert states == ["disabled_manually", "active"]
 
+        none = {"allow_merge_update": False, "allow_rebase_update": False}
+        for bad, why in [
+            (none, "allow_merge_update and allow_rebase_update are both false"),
+            ({"allow_merge_update": False, "default_update_style": "merge"}, "default_update_style is 'merge', which"),
+        ]:
+            _refused(agent, lambda: agent.op(READ, "RepoGet", **own), why, "RepoEdit", **own, description="lost", **bad)
+        # Whether this fits, only the settings that Gitea has can tell.
         with pytest.raises(ToolError, match="(?s)API 400 PATCH .*Gitea may have applied a part of this change"):
-            edit(description="kept", allow_merge_update=False, allow_rebase_update=False)
+            edit(description="kept", allow_merge_update=False)
         found = agent.op(READ, "RepoGet", **own)
         assert (found["description"], found["allow_merge_update"]) == ("kept", True)
+        rebase = {"allow_merge_update": False, "default_update_style": "rebase"}
+        assert edit(**rebase).items() >= rebase.items()
+        assert edit(has_pull_requests=False, **none)["has_pull_requests"] is False
     finally:
         agent.op("gitea_delete", "RepoDelete", **own)
 

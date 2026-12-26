@@ -1186,10 +1186,12 @@ doc = "Get the file of a release attachment."
 
 [RepoEdit]
 group = "gitea_write"
-doc = """Edit a repository; what is omitted stays as it is.
+doc = """Edit a repository. This can change more than the call names, see the descriptions of the inputs.
 
 Turning off has_issues, has_projects, has_pull_requests or has_wiki drops the settings of that feature,
-and turning it on again starts with the defaults. Read them with RepoGet before and pass them along."""
+and turning it on again starts with the defaults: read them with RepoGet before you turn it off, and
+pass them when you turn it on again. A setting of merges or updates turns pull requests on.
+has_actions = true enables the workflows again that ActionsDisableWorkflow has disabled."""
 
 [RepoEditBranchProtection]
 group = "gitea_admin_write"

@@ -117,10 +117,17 @@ def _chosen(fields: list[Input], mode: Mode) -> dict[str, Any]:
             wire: values[n // len(values) ** (mode // 2) % len(values)]
             for n, (wire, values) in enumerate(choices.items(), 1)
         }
-        return digits | (_steering(fields) if mode % 2 else {})
-    falsy = {wire: values[0 if values == [False, True] else -1] for wire, values in choices.items()}
-    full = {wire: values[-1] for wire, values in choices.items()}
-    return (falsy if mode == "falsy" else full) | _steering(fields)
+        chosen = digits | (_steering(fields) if mode % 2 else {})
+    else:
+        falsy = {wire: values[0 if values == [False, True] else -1] for wire, values in choices.items()}
+        full = {wire: values[-1] for wire, values in choices.items()}
+        chosen = (falsy if mode == "falsy" else full) | _steering(fields)
+    # hooks.py refuses to forbid both ways to update a branch, or the default one.
+    if chosen.get("allow_merge_update") is False:
+        chosen |= {"allow_rebase_update": True, "default_update_style": "rebase"}
+    elif chosen.get("allow_rebase_update") is False:
+        chosen["default_update_style"] = "merge"
+    return chosen
 
 
 def _together(fields: list[Input], mode: Mode, chosen: dict[str, Any]) -> list[Input]:

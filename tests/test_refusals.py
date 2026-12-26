@@ -259,6 +259,11 @@ REFUSED = [
     ("RepoEdit", REPO | {"internal_tracker": BUILT_IN}, "internal_tracker is taken only if has_issues is true"),
     ("RepoEdit", REPO | {"projects_mode": "repo"}, "projects_mode is taken only if has_projects is true"),
     ("RepoEdit", REPO | {"default_branch": ""}, "default_branch - must not be empty: "),
+    ("RepoEdit", REPO | {"allow_merge_update": False, "allow_rebase_update": False}, "are both false, and nothing was changed"),
+    (
+        "RepoEdit", REPO | {"allow_rebase_update": False, "default_update_style": "rebase", "has_pull_requests": True},
+        "default_update_style is 'rebase', which allow_rebase_update = false forbids, and nothing was changed",
+    ),
     # Values of a closed list.
     ("RepoEdit", REPO | {"default_merge_style": "sqush"}, "default_merge_style - Input should be 'merge', "),
     ("RepoEdit", REPO | {"default_update_style": "rebse", "name": "n"}, "default_update_style - Input should be 'merge' or 'rebase'"),

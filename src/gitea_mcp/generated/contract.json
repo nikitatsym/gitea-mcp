@@ -3467,7 +3467,7 @@
   },
   "RepoEdit": {
    "group": "gitea_write",
-   "doc": "Edit a repository; what is omitted stays as it is.\n\nTurning off has_issues, has_projects, has_pull_requests or has_wiki drops the settings of that feature,\nand turning it on again starts with the defaults. Read them with RepoGet before and pass them along.",
+   "doc": "Edit a repository. This can change more than the call names, see the descriptions of the inputs.\n\nTurning off has_issues, has_projects, has_pull_requests or has_wiki drops the settings of that feature,\nand turning it on again starts with the defaults: read them with RepoGet before you turn it off, and\npass them when you turn it on again. A setting of merges or updates turns pull requests on.\nhas_actions = true enables the workflows again that ActionsDisableWorkflow has disabled.",
    "inputs": [
     {"name": "owner", "type": "string", "required": true},
     {"name": "repo", "type": "string", "required": true},
@@ -3485,7 +3485,7 @@
     {"name": "default_branch", "type": "string", "empty": "omit it to keep the branch", "doc": "The new default branch; it must exist, except in an empty repository. Not empty: omit it to keep the branch."},
     {"name": "default_delete_branch_after_merge", "type": "bool", "doc": "set to `true` to delete pr branch after merge by default."},
     {"name": "default_merge_style", "type": {"enum": ["merge", "rebase", "rebase-merge", "squash", "fast-forward-only"]}, "doc": "The merge style that a pull request offers first."},
-    {"name": "default_update_style", "type": {"enum": ["merge", "rebase"]}, "doc": "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it."},
+    {"name": "default_update_style", "type": {"enum": ["merge", "rebase"]}, "doc": "The way to update its branch that a pull request offers first; allow_merge_update or allow_rebase_update has to allow it. A call that forbids the present default has to name the other one here."},
     {"name": "description", "type": "string", "doc": "a short description of the repository."},
     {"name": "enable_prune", "type": "bool", "doc": "Whether a sync of a pull mirror removes the branches and tags that the source has no more. Refused for another repository."},
     {"name": "external_tracker", "type": {"model": "ExternalTracker"}, "only_if": {"has_issues": [true]}, "doc": "An issue tracker outside of Gitea. Without internal_tracker it also turns the built-in one off, and the settings of that one are lost. Taken only if has_issues is true."},
