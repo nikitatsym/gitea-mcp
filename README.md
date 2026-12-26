@@ -21,7 +21,7 @@ It is tested with the Gitea release in `tests/docker-compose.yml`, not with othe
   "mcpServers": {
     "gitea": {
       "command": "uvx",
-      "args": ["--refresh", "--extra-index-url", "https://nikitatsym.github.io/gitea-mcp/simple", "gitea-mcp"],
+      "args": ["--python", "3.14", "--refresh", "--extra-index-url", "https://nikitatsym.github.io/gitea-mcp/simple", "gitea-mcp"],
       "env": {
         "GITEA_URL": "https://gitea.example.com",
         "GITEA_TOKEN": "YOUR_API_TOKEN"
@@ -31,7 +31,8 @@ It is tested with the Gitea release in `tests/docker-compose.yml`, not with othe
 }
 ```
 
-With `--refresh` every start takes the latest release.
+With `--refresh` every start takes the latest release. Keep `--python 3.14`: with an older Python uv
+installs an old release and does not say so.
 
 ## Configure
 
