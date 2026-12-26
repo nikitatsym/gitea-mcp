@@ -59,13 +59,20 @@ def cleanup() -> Iterator[ExitStack]:
         yield stack
 
 
+def _remove_left(agent: AgentSimulator, group: str, operation: str, **params: Any) -> None:
+    """Delete what a failed test has left; one that has passed may have deleted it itself."""
+    answer = agent.outcome(group, operation, **params)
+    text = answer.content[0].text
+    assert not answer.is_error or text.startswith("API 404 "), text
+
+
 @pytest.fixture
 def repo(agent: AgentSimulator, cleanup: ExitStack) -> Where:
     """A public repository of the admin with README.md on main."""
     name = _new("repo")
     agent.op(WRITE, "CreateCurrentUserRepo", name=name, private=False, auto_init=True, default_branch="main")
     where = {"owner": ADMIN_USER, "repo": name}
-    cleanup.callback(agent.op, DELETE, "RepoDelete", **where)
+    cleanup.callback(_remove_left, agent, DELETE, "RepoDelete", **where)
     return where
 
 
@@ -73,7 +80,7 @@ def repo(agent: AgentSimulator, cleanup: ExitStack) -> Where:
 def org(agent: AgentSimulator, cleanup: ExitStack) -> str:
     name = _new("org")
     agent.op(WRITE, "OrgCreate", username=name, visibility="public")
-    cleanup.callback(agent.op, DELETE, "OrgDelete", org=name)
+    cleanup.callback(_remove_left, agent, DELETE, "OrgDelete", org=name)
     return name
 
 
@@ -93,7 +100,7 @@ def user(agent: AgentSimulator, cleanup: ExitStack) -> str:
         ADMIN, "AdminCreateUser",
         username=name, email=f"{name}@test.local", password=PASSWORD, must_change_password=False,
     )
-    cleanup.callback(agent.op, ADMIN, "AdminDeleteUser", username=name, purge=True)
+    cleanup.callback(_remove_left, agent, ADMIN, "AdminDeleteUser", username=name, purge=True)
     return name
 
 
@@ -152,6 +159,7 @@ def test_the_settings_of_the_user(agent: AgentSimulator, cleanup: ExitStack) -> 
 def test_email_addresses(agent: AgentSimulator, cleanup: ExitStack) -> None:
     address = f"{_new('extra')}@test.local"
     agent.op(WRITE, "UserAddEmail", emails=[address])
+    cleanup.callback(_remove_left, agent, DELETE, "UserDeleteEmail", emails=[address])
     assert address in _names(agent.op(READ, "UserListEmails"), "email")
     assert address in _names(agent.op(ADMIN_READ, "AdminGetAllEmails"), "email")
     assert _names(agent.op(ADMIN_READ, "AdminSearchEmails", q=address), "email") == [address]
@@ -181,6 +189,7 @@ def test_following_and_blocking(agent: AgentSimulator, user: str) -> None:
 def test_oauth2_applications(agent: AgentSimulator, cleanup: ExitStack) -> None:
     fields = {"redirect_uris": ["https://example.com/callback"]}
     app = {"id": agent.op(ADMIN, "UserCreateOAuth2Application", name="one", **fields)["id"]}
+    cleanup.callback(_remove_left, agent, ADMIN, "UserDeleteOAuth2Application", **app)
     assert agent.op(READ, "UserGetOAuth2Application", **app)["name"] == "one"
 
     agent.op(
@@ -194,9 +203,10 @@ def test_oauth2_applications(agent: AgentSimulator, cleanup: ExitStack) -> None:
     assert app["id"] not in _names(agent.op(READ, "UserListOAuth2Applications"), "id")
 
 
-def test_keys(agent: AgentSimulator, repo: Where, user: str, ssh_pubkey: str) -> None:
+def test_keys(agent: AgentSimulator, repo: Where, user: str, ssh_pubkey: str, cleanup: ExitStack) -> None:
     """Gitea takes a key once, so the three owners take turns."""
-    own = {"id": agent.op(ADMIN, "UserCurrentPostKey", title="own", key=ssh_pubkey)["id"]}
+    own = {"id": agent.op(ADMIN, "UserCurrentPostKey", title=_new("own"), key=ssh_pubkey)["id"]}
+    cleanup.callback(_remove_left, agent, ADMIN, "UserCurrentDeleteKey", **own)
     assert own["id"] in _names(agent.op(READ, "UserCurrentListKeys"), "id")
     agent.op(ADMIN, "UserCurrentDeleteKey", **own)
     assert own["id"] not in _names(agent.op(READ, "UserCurrentListKeys"), "id")
@@ -782,19 +792,23 @@ def test_webhooks(agent: AgentSimulator, level: tuple[str, Where]) -> None:
 
 def test_the_variables_of_actions(agent: AgentSimulator, level: tuple[str, Where], cleanup: ExitStack) -> None:
     kind, where = level
-    variable = where | {"variablename": "TEST_VAR"}
+    variable = where | {"variablename": f"TEST_{time.time_ns()}"}
+
+    def listed() -> list[str]:
+        rows = agent.op(READ, f"Get{kind}VariablesList", **where)
+        return [row["data"] for row in rows if row["name"] == variable["variablename"]]
+
     agent.op(WRITE, f"Create{kind}Variable", **variable, value="old")
+    cleanup.callback(_remove_left, agent, DELETE, f"Delete{kind}Variable", **variable)
     assert agent.op(READ, f"Get{kind}Variable", **variable)["data"] == "old"
 
     agent.op(WRITE, f"Update{kind}Variable", **variable, value="new", description="")
-    listed = agent.op(READ, f"Get{kind}VariablesList", **where)
+    assert listed() == ["new"]
     agent.op(DELETE, f"Delete{kind}Variable", **variable)
-
-    assert [(row["name"], row["data"]) for row in listed] == [("TEST_VAR", "new")]
-    assert agent.op(READ, f"Get{kind}VariablesList", **where) == []
+    assert listed() == []
 
 
-def test_the_secrets_of_actions(agent: AgentSimulator, level: tuple[str, Where]) -> None:
+def test_the_secrets_of_actions(agent: AgentSimulator, level: tuple[str, Where], cleanup: ExitStack) -> None:
     kind, where = level
     secret = where | {"secretname": "TEST_SECRET"}
 
@@ -802,6 +816,7 @@ def test_the_secrets_of_actions(agent: AgentSimulator, level: tuple[str, Where])
         return _names(agent.op(READ, f"{kind}ListActionsSecrets", **where))
 
     agent.op(WRITE, f"Update{kind}Secret", **secret, data="s", description="")
+    cleanup.callback(_remove_left, agent, DELETE, f"Delete{kind}Secret", **secret)
     # Gitea does not list the secrets of a user.
     assert kind == "User" or names() == ["TEST_SECRET"]
     agent.op(DELETE, f"Delete{kind}Secret", **secret)
@@ -832,7 +847,9 @@ def test_runners_of_the_server(agent: AgentSimulator) -> None:
 
 
 @pytest.mark.parametrize("scope", ["Repo", "Org", "UserCurrent"])
-def test_a_project(agent: AgentSimulator, repo: Where, org: str, org_repo: Where, scope: str) -> None:
+def test_a_project(
+    agent: AgentSimulator, repo: Where, org: str, org_repo: Where, cleanup: ExitStack, scope: str
+) -> None:
     own, foreign = (org_repo, repo) if scope == "Org" else (repo, org_repo)
     where = {"Repo": repo, "Org": {"org": org}, "UserCurrent": {}}[scope]
 
@@ -847,6 +864,7 @@ def test_a_project(agent: AgentSimulator, repo: Where, org: str, org_repo: Where
         card_type="images_and_text", template_type="none",
     )
     project = where | {"id": made["id"]}
+    cleanup.callback(_remove_left, agent, DELETE, f"{scope}DeleteProject", **project)
 
     def saved() -> dict[str, Any]:
         return agent.op(READ, f"{scope}GetProject", **project)
@@ -966,6 +984,7 @@ def test_a_package(agent: AgentSimulator, cleanup: ExitStack) -> None:
     kept, other = ({"owner": ADMIN_USER, "type": "generic", "name": f"{prefix}-{x}", "version": "1.0"} for x in "ab")
     for package in (kept, other):
         upload_generic_package(package["name"], package["version"], "hello.txt", b"hello")
+        cleanup.callback(_remove_left, agent, DELETE, "DeletePackageVersion", **package)
 
     def found(**filters: str) -> list[str]:
         return sorted(_names(agent.op(ADMIN_READ, "AdminListPackages", **filters)))
@@ -988,7 +1007,7 @@ def test_a_package(agent: AgentSimulator, cleanup: ExitStack) -> None:
 # -- The instance --
 
 
-def test_users_as_the_admin_makes_them(agent: AgentSimulator, user: str) -> None:
+def test_users_as_the_admin_makes_them(agent: AgentSimulator, user: str, cleanup: ExitStack) -> None:
     def names() -> list[str]:
         return _names(agent.op(ADMIN_READ, "AdminSearchUsers", q=user), "login")
 
@@ -996,10 +1015,10 @@ def test_users_as_the_admin_makes_them(agent: AgentSimulator, user: str) -> None
     agent.op(ADMIN, "AdminEditUser", username=user, full_name="Full Name")
     assert agent.op(READ, "UserGet", username=user)["full_name"] == "Full Name"
 
-    agent.op(ADMIN, "AdminRenameUser", username=user, new_username=f"{user}-new")
-    assert names() == [f"{user}-new"]
-    agent.op(ADMIN, "AdminRenameUser", username=f"{user}-new", new_username=user)
-    assert names() == [user]
+    renamed = {"username": f"{user}-new"}
+    agent.op(ADMIN, "AdminRenameUser", username=user, new_username=renamed["username"])
+    cleanup.callback(_remove_left, agent, ADMIN, "AdminDeleteUser", **renamed, purge=True)
+    assert names() == [renamed["username"]]
 
 
 def test_what_the_admin_makes_for_a_user(agent: AgentSimulator, user: str, cleanup: ExitStack) -> None:
