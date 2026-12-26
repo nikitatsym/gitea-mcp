@@ -315,6 +315,9 @@ class TestIssueFilterSemantics:
             CLOSED_TITLE,
         )
 
+        (found,) = agent.op("gitea_read", "IssueSearchIssues", q=NEEDLE, state="all")["items"]
+        assert (found["repo"], found["title"]) == (f"{ADMIN_USER}/{REPO}", OPEN_TITLE)
+
     def test_search_issues_owner(self, agent: AgentSimulator) -> None:
         baseline = _search_titles(agent, q=MARKER, state="all")
         _assert_two_sided(

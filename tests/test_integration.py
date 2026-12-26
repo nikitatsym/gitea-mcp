@@ -33,7 +33,12 @@ READ, WRITE, EXECUTE, DELETE = "gitea_read", "gitea_write", "gitea_execute", "gi
 ADMIN, ADMIN_READ = "gitea_admin_write", "gitea_admin_read"
 BODY = "<brief>b</brief>"
 PASSWORD = "Integration12345"
-WORKFLOW = """on: workflow_dispatch
+WORKFLOW = """run-name: Say ${{ inputs.greeting }}
+on:
+  workflow_dispatch:
+    inputs:
+      greeting:
+        default: hello
 jobs:
   test:
     runs-on: nobody
@@ -105,6 +110,15 @@ def user(agent: AgentSimulator, cleanup: ExitStack) -> str:
 
 
 @pytest.fixture
+def other(agent: AgentSimulator, user: str) -> Iterator[AgentSimulator]:
+    """The agent of the second user."""
+    token = agent.op(ADMIN, "UserCreateToken", username=user, password=PASSWORD, name="t", scopes=["all"])["sha1"]
+    settings = Settings(gitea_url=TEST_GITEA["GITEA_URL"], gitea_token=token)
+    with agent_session(GiteaClient(settings=settings)) as session:
+        yield session
+
+
+@pytest.fixture
 def issue(agent: AgentSimulator, repo: Where) -> Where:
     return repo | {"index": agent.op(WRITE, "IssueCreateIssue", **repo, title="t", body=BODY)["number"]}
 
@@ -146,6 +160,7 @@ def test_the_user_of_the_token(agent: AgentSimulator) -> None:
 
 def test_the_settings_of_the_user(agent: AgentSimulator, cleanup: ExitStack) -> None:
     before = agent.op(READ, "GetUserSettings")
+    assert "theme" in before
     cleanup.callback(
         agent.op, WRITE, "UpdateUserSettings", full_name=before["full_name"], language=before["language"]
     )
@@ -229,7 +244,8 @@ def test_a_deploy_token_is_shown_only_once(agent: AgentSimulator, repo: Where, r
     assert made["token"].startswith("gdt_")
 
     key = repo | {"id": made["id"]}
-    for saved in (agent.op(READ, "RepoGetKey", **key), *agent.op(READ, "RepoListKeys", **repo)):
+    (listed,) = agent.op(READ, "RepoListKeys", **repo)
+    for saved in (agent.op(READ, "RepoGetKey", **key), listed):
         assert (saved["key_type"], saved["read_only"]) == ("token", read_only)
         assert saved["fingerprint"] == made["fingerprint"]
         assert not saved.get("token")
@@ -237,6 +253,7 @@ def test_a_deploy_token_is_shown_only_once(agent: AgentSimulator, repo: Where, r
     agent.op(ADMIN, "RepoDeleteKey", **key)
     with _gitea_error(404):
         agent.op(READ, "RepoGetKey", **key)
+    assert agent.op(READ, "RepoListKeys", **repo) == []
 
 
 def test_gpg_keys(agent: AgentSimulator) -> None:
@@ -258,9 +275,11 @@ def test_markdown_and_templates(agent: AgentSimulator) -> None:
     assert ">Hello</h1>" in html
 
     assert "Python" in agent.op(READ, "ListGitignoresTemplates")
-    assert "__pycache__/" in agent.op(READ, "GetGitignoreTemplateInfo", name="Python")["source"]
+    ignored = agent.op(READ, "GetGitignoreTemplateInfo", name="Python")
+    assert (ignored["name"], "__pycache__/" in ignored["source"]) == ("Python", True)
     assert "MIT" in _names(agent.op(READ, "ListLicenseTemplates"), "key")
-    assert "MIT License" in agent.op(READ, "GetLicenseTemplateInfo", name="MIT")["body"]
+    license_ = agent.op(READ, "GetLicenseTemplateInfo", name="MIT")
+    assert (license_["key"], "MIT License" in license_["body"]) == ("MIT", True)
 
 
 # -- Repositories --
@@ -275,6 +294,10 @@ def test_a_repository(agent: AgentSimulator, repo: Where) -> None:
     assert _names(agent.op(READ, "RepoSearch", q=repo["repo"]), "full_name") == [full_name]
     assert full_name in _names(agent.op(READ, "UserListRepos", username=ADMIN_USER), "full_name")
     assert full_name in _names(agent.op(ADMIN_READ, "AdminListRepos"), "full_name")
+
+    assert agent.op(DELETE, "RepoDelete", **repo) == {"status": "ok"}
+    with _gitea_error(404):
+        agent.op(READ, "RepoGet", **repo)
 
 
 def test_what_happened_in_a_repository(agent: AgentSimulator, repo: Where) -> None:
@@ -311,7 +334,8 @@ def test_stars_and_subscriptions(agent: AgentSimulator, repo: Where) -> None:
 
 def test_collaborators(agent: AgentSimulator, repo: Where, user: str) -> None:
     collaborator = repo | {"collaborator": user}
-    assert agent.op(READ, "RepoGetRepoPermissions", **repo | {"collaborator": ADMIN_USER})["permission"] == "owner"
+    of_owner = agent.op(READ, "RepoGetRepoPermissions", **repo | {"collaborator": ADMIN_USER})
+    assert (of_owner["permission"], of_owner["user"]["login"]) == ("owner", ADMIN_USER)
     agent.op(ADMIN, "RepoAddCollaborator", **collaborator, permission="write")
 
     agent.op(READ, "RepoCheckCollaborator", **collaborator)
@@ -344,6 +368,9 @@ def test_a_repository_from_a_template(agent: AgentSimulator, repo: Where, cleanu
     cleanup.callback(agent.op, DELETE, "RepoDelete", **copy)
 
     assert file_text(agent, **copy, filepath="README.md") == file_text(agent, **repo, filepath="README.md")
+    assert agent.op(READ, "RepoGet", **repo)["template"] is True
+    agent.op(WRITE, "RepoEdit", **repo, template=False)
+    assert agent.op(READ, "RepoGet", **repo)["template"] is False
 
 
 def test_a_transfer(agent: AgentSimulator, org: str, cleanup: ExitStack) -> None:
@@ -603,14 +630,21 @@ def test_subscriptions_to_an_issue(agent: AgentSimulator, issue: Where, user: st
     assert user not in _names(agent.op(READ, "IssueSubscriptions", **issue), "login")
 
 
-def test_notifications(agent: AgentSimulator, repo: Where, user: str) -> None:
+def test_a_user_without_notifications(repo: Where, other: AgentSimulator) -> None:
+    assert other.op(READ, "NotifyNewAvailable") == {"new": 0}
+    for operation, where in (("List", {}), ("RepoList", repo)):
+        assert other.op(READ, f"NotifyGet{operation}", **where) == []
+        assert other.op(WRITE, f"NotifyRead{operation}", **where) == []
+    for group, operation in ((READ, "NotifyGetThread"), (WRITE, "NotifyReadThread")):
+        with _gitea_error(404):
+            other.op(group, operation, id=999999)
+
+
+def test_notifications(agent: AgentSimulator, repo: Where, other: AgentSimulator) -> None:
     """Gitea does not notify a user of what they did, so another one opens the issues."""
-    token = agent.op(ADMIN, "UserCreateToken", username=user, password=PASSWORD, name="t", scopes=["all"])["sha1"]
-    settings = Settings(gitea_url=TEST_GITEA["GITEA_URL"], gitea_token=token)
 
     def notified() -> dict[str, Any]:
-        with agent_session(GiteaClient(settings=settings)) as other:
-            title = other.op(WRITE, "IssueCreateIssue", **repo, title=_new("news"), body=f"{BODY} @{ADMIN_USER}")["title"]
+        title = other.op(WRITE, "IssueCreateIssue", **repo, title=_new("news"), body=f"{BODY} @{ADMIN_USER}")["title"]
         deadline = time.monotonic() + 30
         while True:
             for thread in agent.op(READ, "NotifyGetRepoList", **repo):
@@ -677,8 +711,9 @@ def test_reviews(agent: AgentSimulator, pull: Where, user: str) -> None:
     assert made["state"] == "PENDING"
     assert agent.op(READ, "RepoGetPullReviewComments", **review) == []
     agent.op(WRITE, "RepoSubmitPullReview", **review, body="new", event="COMMENT")
+    direct = agent.op(WRITE, "RepoCreatePullReview", **pull, body="at once", event="COMMENT")["id"]
     listed = {row["id"]: (row["state"], row["body"]) for row in agent.op(READ, "RepoListPullReviews", **pull)}
-    assert listed[made["id"]] == ("COMMENT", "new")
+    assert (listed[made["id"]], listed[direct]) == (("COMMENT", "new"), ("COMMENT", "at once"))
 
     # Only an approval or a request for changes can be dismissed, and nobody gives those to an own pull request.
     with _gitea_error(403):
@@ -697,6 +732,10 @@ def test_an_organization(agent: AgentSimulator, org: str) -> None:
     assert org in _names(agent.op(READ, "OrgListCurrentUserOrgs"))
     assert org in _names(agent.op(READ, "OrgListUserOrgs", username=ADMIN_USER))
     assert org in _names(agent.op(ADMIN_READ, "AdminGetAllOrgs"))
+
+    agent.op(DELETE, "OrgDelete", org=org)
+    with _gitea_error(404):
+        agent.op(READ, "OrgGet", org=org)
 
 
 def test_the_labels_of_an_organization(agent: AgentSimulator, org: str) -> None:
@@ -828,6 +867,8 @@ def test_the_secrets_of_actions(agent: AgentSimulator, level: tuple[str, Where],
 def test_runners(agent: AgentSimulator, level: tuple[str, Where]) -> None:
     """Without a runner; test_lists_on_gitea.py lists some."""
     kind, where = level
+    # Those of the user of the token are shared by all tests.
+    assert kind == "User" or agent.op(READ, f"Get{kind}Runners", **where) == []
     assert agent.op(ADMIN, f"{kind}CreateRunnerRegistrationToken", **where)["token"]
     with _gitea_error(404):
         agent.op(READ, f"Get{kind}Runner", **where, runner_id=99999)
@@ -854,10 +895,8 @@ def test_a_project(
     where = {"Repo": repo, "Org": {"org": org}, "UserCurrent": {}}[scope]
 
     # The foreign issue comes first, so the id of the other one is not its number.
-    ids = [
-        agent.op(WRITE, "IssueCreateIssue", **place, title="t", body=BODY)["id"] for place in (foreign, own)
-    ]
-    issue = {"issue_id": ids[1]}
+    outside, inside = (agent.op(WRITE, "IssueCreateIssue", **place, title="t", body=BODY) for place in (foreign, own))
+    issue = {"issue_id": inside["id"]}
 
     made = agent.op(
         WRITE, f"{scope}CreateProject", **where, title="old", description="old",
@@ -866,25 +905,30 @@ def test_a_project(
     project = where | {"id": made["id"]}
     cleanup.callback(_remove_left, agent, DELETE, f"{scope}DeleteProject", **project)
 
-    def saved() -> dict[str, Any]:
-        return agent.op(READ, f"{scope}GetProject", **project)
+    def saved(*fields: str) -> list[Any]:
+        found = agent.op(READ, f"{scope}GetProject", **project)
+        return [found[field] for field in fields]
 
     def listed(**filters: Any) -> bool:
         return made["id"] in _names(agent.op(READ, f"{scope}ListProjects", **where, **filters), "id")
 
-    def columns() -> list[int]:
-        return _names(agent.op(READ, f"{scope}ListProjectColumns", **project), "id")
+    def columns() -> list[tuple[int, int]]:
+        """The ids, each with its place."""
+        return [(row["id"], row["sorting"]) for row in agent.op(READ, f"{scope}ListProjectColumns", **project)]
+
+    def defaults() -> list[int]:
+        return [row["id"] for row in agent.op(READ, f"{scope}ListProjectColumns", **project) if row["default"]]
 
     def issues(column: int) -> list[int]:
         return _names(agent.op(READ, f"{scope}ListProjectColumnIssues", **project, column_id=column), "id")
 
     fields = ("title", "description", "card_type", "template_type", "state")
-    assert [saved()[name] for name in fields] == ["old", "old", "images_and_text", "none", "open"]
+    assert saved(*fields) == ["old", "old", "images_and_text", "none", "open"]
     assert listed()
     if scope != "Repo":
         assert made["id"] in _names(agent.op(READ, "UserListProjects", username=org if scope == "Org" else ADMIN_USER), "id")
     agent.op(WRITE, f"{scope}EditProject", **project, title="new", description="", card_type="text_only")
-    assert [saved()[name] for name in fields[:3]] == ["new", "", "text_only"]
+    assert saved(*fields[:3]) == ["new", "", "text_only"]
 
     todo, done, spare = (
         agent.op(WRITE, f"{scope}CreateProjectColumn", **project, title=title, color="#FF0000")["id"]
@@ -895,44 +939,48 @@ def test_a_project(
         found = agent.op(READ, f"{scope}GetProjectColumn", **project, column_id=todo)
         assert {name: found.get(name, "") for name in edit} == edit
 
-    order = [done, todo, spare]
-    agent.op(WRITE, f"{scope}MoveProjectColumns", **project, column_ids=order)
+    order = [(done, 0), (todo, 1), (spare, 2)]
+    agent.op(WRITE, f"{scope}MoveProjectColumns", **project, column_ids=[done, todo, spare])
     assert columns() == order
     with _gitea_error(422):
         agent.op(WRITE, f"{scope}MoveProjectColumns", **project, column_ids=[todo])
     assert columns() == order
     agent.op(WRITE, f"{scope}SetDefaultProjectColumn", **project, column_id=done)
-    assert agent.op(READ, f"{scope}GetProjectColumn", **project, column_id=done)["default"] is True
+    assert defaults() == [done]
 
     agent.op(WRITE, f"{scope}AddIssueToProjectColumn", **project, column_id=todo, **issue)
     with _gitea_error(404 if scope == "Repo" else 403):
-        agent.op(WRITE, f"{scope}AddIssueToProjectColumn", **project, column_id=todo, issue_id=ids[0])
-    assert (issues(todo), saved()["num_issues"]) == ([ids[1]], 1)
+        agent.op(WRITE, f"{scope}AddIssueToProjectColumn", **project, column_id=todo, issue_id=outside["id"])
+    assert (issues(todo), saved("num_issues")) == ([inside["id"]], [1])
     agent.op(WRITE, f"{scope}MoveProjectIssue", **project, **issue, column_id=done, sorting=0)
-    assert (issues(todo), issues(done)) == ([], [ids[1]])
+    assert (issues(todo), issues(done)) == ([], [inside["id"]])
     with _gitea_error(404):
         agent.op(DELETE, f"{scope}RemoveIssueFromProjectColumn", **project, column_id=todo, **issue)
+    assert (issues(done), saved("num_issues")) == ([inside["id"]], [1])
 
     agent.op(WRITE, f"{scope}EditProject", **project, state="closed")
-    assert (listed(), listed(state="closed")) == (False, True)
+    assert (saved("state"), listed(), listed(state="closed")) == (["closed"], False, True)
     with _gitea_error(403):
         agent.op(WRITE, f"{scope}CreateProjectColumn", **project, title="Rejected")
     with _gitea_error(403):
         agent.op(WRITE, f"{scope}MoveProjectIssue", **project, **issue, column_id=todo)
-    assert (columns(), issues(done)) == (order, [ids[1]])
+    assert (columns(), issues(done)) == (order, [inside["id"]])
     agent.op(WRITE, f"{scope}EditProject", **project, state="open")
 
     agent.op(DELETE, f"{scope}RemoveIssueFromProjectColumn", **project, column_id=done, **issue)
-    assert (issues(done), saved()["num_issues"]) == ([], 0)
+    assert (issues(done), saved("num_issues")) == ([], [0])
     agent.op(DELETE, f"{scope}DeleteProjectColumn", **project, column_id=spare)
     with _gitea_error(422):
         agent.op(DELETE, f"{scope}DeleteProjectColumn", **project, column_id=done)
-    assert columns() == [done, todo]
+    assert (columns(), defaults()) == (order[:2], [done])
 
+    # The project takes no issue with it.
+    agent.op(WRITE, f"{scope}AddIssueToProjectColumn", **project, column_id=done, **issue)
     agent.op(DELETE, f"{scope}DeleteProject", **project)
     assert not listed(state="all")
     with _gitea_error(404):
         saved()
+    assert agent.op(READ, "IssueGetIssue", **own, index=inside["number"])["id"] == inside["id"]
 
 
 # -- CI --
@@ -940,22 +988,27 @@ def test_a_project(
 
 def _dispatch(agent: AgentSimulator, repo: Where) -> Where:
     seen = _names(agent.op(READ, "GetWorkflowRuns", **repo)["items"], "id")
-    agent.op(EXECUTE, "ActionsDispatchWorkflow", **repo, workflow_id="test.yml", ref="main")
+    agent.op(EXECUTE, "ActionsDispatchWorkflow", **repo, workflow_id="test.yml", ref="main", inputs={"greeting": "hi"})
     return repo | {"run": wait_for_workflow_run(agent, seen, **repo)["id"]}
 
 
 def test_a_workflow_and_its_run(agent: AgentSimulator, workflow: Where) -> None:
     listed = agent.op(READ, "ActionsListRepositoryWorkflows", **workflow)["workflows"]
     assert _names(listed, "path") == [".gitea/workflows/test.yml"]
-    assert agent.op(READ, "ActionsGetWorkflow", **workflow, workflow_id="test.yml")["state"] == "active"
+    found = agent.op(READ, "ActionsGetWorkflow", **workflow, workflow_id="test.yml")
+    assert (found["path"], found["state"]) == (".gitea/workflows/test.yml", "active")
 
     run = _dispatch(agent, workflow)
 
     found = agent.op(READ, "GetWorkflowRun", **run)
-    assert [found[name] for name in ("event", "path", "status")] == ["workflow_dispatch", "test.yml@refs/heads/main", "queued"]
+    assert {name: found[name] for name in ("id", "display_title", "event", "path", "status")} == {
+        "id": run["run"], "display_title": "Say hi", "event": "workflow_dispatch",
+        "path": "test.yml@refs/heads/main", "status": "queued",
+    }
     (job,) = agent.op(READ, "ListWorkflowRunJobs", **run)
     of_job = workflow | {"job_id": job["id"]}
-    assert (job["name"], agent.op(READ, "GetWorkflowJob", **of_job)["run_id"]) == ("test", run["run"])
+    found = agent.op(READ, "GetWorkflowJob", **of_job)
+    assert (found["id"], found["name"], found["run_id"]) == (job["id"], "test", run["run"])
     # There is no log before a runner takes the job.
     with _gitea_error(404):
         agent.text(READ, "DownloadActionsRunJobLogs", **of_job)
@@ -966,11 +1019,13 @@ def test_a_workflow_and_its_run(agent: AgentSimulator, workflow: Where) -> None:
 @pytest.mark.parametrize("operation", ["CancelWorkflowRun", "ForceCancelWorkflowRun"])
 def test_a_cancelled_run(agent: AgentSimulator, workflow: Where, operation: str) -> None:
     run = _dispatch(agent, workflow)
+    (job,) = agent.op(READ, "ListWorkflowRunJobs", **run)
 
-    agent.op(EXECUTE, operation, **run)
+    answer = agent.op(EXECUTE, operation, **run)
 
-    for row in (agent.op(READ, "GetWorkflowRun", **run), *agent.op(READ, "ListWorkflowRunJobs", **run)):
-        assert (row["status"], row["conclusion"]) == ("completed", "cancelled")
+    (job_then,) = agent.op(READ, "ListWorkflowRunJobs", **run)
+    for id_, row in ((run["run"], answer), (run["run"], agent.op(READ, "GetWorkflowRun", **run)), (job["id"], job_then)):
+        assert (row["id"], row["status"], row["conclusion"]) == (id_, "completed", "cancelled")
     for late in ("CancelWorkflowRun", "ForceCancelWorkflowRun", "ApproveWorkflowRun"):
         with _gitea_error(409):
             agent.op(EXECUTE, late, **run)
@@ -987,7 +1042,9 @@ def test_a_package(agent: AgentSimulator, cleanup: ExitStack) -> None:
         cleanup.callback(_remove_left, agent, DELETE, "DeletePackageVersion", **package)
 
     def found(**filters: str) -> list[str]:
-        return sorted(_names(agent.op(ADMIN_READ, "AdminListPackages", **filters)))
+        rows = agent.op(ADMIN_READ, "AdminListPackages", **filters)
+        assert {row["version"] for row in rows} <= {"1.0"}
+        return sorted(_names(rows))
 
     assert agent.op(READ, "GetPackage", **kept)["version"] == "1.0"
     assert _names(agent.op(READ, "ListPackageFiles", **kept)) == ["hello.txt"]
@@ -1012,13 +1069,18 @@ def test_users_as_the_admin_makes_them(agent: AgentSimulator, user: str, cleanup
         return _names(agent.op(ADMIN_READ, "AdminSearchUsers", q=user), "login")
 
     assert names() == [user]
-    agent.op(ADMIN, "AdminEditUser", username=user, full_name="Full Name")
-    assert agent.op(READ, "UserGet", username=user)["full_name"] == "Full Name"
+    agent.op(ADMIN, "AdminEditUser", username=user, full_name="Full Name", login_name="login")
+    found = agent.op(READ, "UserGet", username=user)
+    assert (found["full_name"], found["login_name"]) == ("Full Name", "login")
 
     renamed = {"username": f"{user}-new"}
     agent.op(ADMIN, "AdminRenameUser", username=user, new_username=renamed["username"])
     cleanup.callback(_remove_left, agent, ADMIN, "AdminDeleteUser", **renamed, purge=True)
     assert names() == [renamed["username"]]
+
+    agent.op(ADMIN, "AdminDeleteUser", **renamed, purge=True)
+    with _gitea_error(404):
+        agent.op(READ, "UserGet", **renamed)
 
 
 def test_what_the_admin_makes_for_a_user(agent: AgentSimulator, user: str, cleanup: ExitStack) -> None:
@@ -1053,8 +1115,8 @@ def test_unadopted_repositories(agent: AgentSimulator, cleanup: ExitStack) -> No
     assert unadopted("*") == ["/".join(adopted.values()), "/".join(dropped.values())]
     assert unadopted("ad*") == ["/".join(adopted.values())]
 
-    agent.op(ADMIN, "AdminAdoptRepository", **adopted)
-    agent.op(ADMIN, "AdminDeleteUnadoptedRepository", **dropped)
+    assert agent.op(ADMIN, "AdminAdoptRepository", **adopted) == {"status": "ok"}
+    assert agent.op(ADMIN, "AdminDeleteUnadoptedRepository", **dropped) == {"status": "ok"}
 
     assert unadopted("*") == []
     assert agent.op(READ, "RepoGet", **adopted)["name"] == adopted["repo"]
