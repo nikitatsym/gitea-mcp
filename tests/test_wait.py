@@ -133,6 +133,15 @@ def test_a_commit_that_gitea_does_not_have_is_an_error_at_once() -> None:
     assert paths == ["/actions/runs", f"/git/commits/{SHA}"]
 
 
+def test_an_empty_answer_about_the_commit_is_an_error_at_once() -> None:
+    answer, paths = _wait({"/actions/runs": [_runs()], f"/git/commits/{SHA}": [""]}, head_sha=SHA)
+
+    assert answer.endswith(
+        f"APIError: API 200 GET /repos/me/proj/git/commits/{SHA}: expected a JSON object, got an empty answer"
+    )
+    assert paths == ["/actions/runs", f"/git/commits/{SHA}"]
+
+
 def test_a_run_held_for_approval_ends_the_wait() -> None:
     script = {
         "/actions/runs/7": [_run(7, "pending"), _run(7, "waiting")],

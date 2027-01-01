@@ -2,7 +2,6 @@
 
 import base64
 from collections.abc import Mapping
-from contextlib import closing
 from dataclasses import dataclass
 from email.message import Message
 from email.utils import collapse_rfc2231_value
@@ -133,16 +132,14 @@ def _send(
         kind = "json" if content_type.startswith("application/json") else "text"
     if kind == "text":
         return _text(path, response.content)
-    if not response.content:
-        return None
-    data = response.json()
-    return [] if data is None and kind == "list" else data
+    data = client.parse(response)
+    return [] if data is None and kind == "list" and response.content else data
 
 
 def _read(client: GiteaClient, binding: Binding, path: str, **request: Any) -> bytes:
     """The answer as it is; what is over the limit is not read."""
     content = bytearray()
-    with closing(client.request(binding.method, path, stream=True, **request)) as response:
+    with client.stream(binding.method, path, **request) as response:
         for chunk in response.iter_bytes():
             content += chunk
             if binding.max_bytes is not None and len(content) > binding.max_bytes:
@@ -152,8 +149,7 @@ def _read(client: GiteaClient, binding: Binding, path: str, **request: Any) -> b
 
 def save_file(client: GiteaClient, method: str, path: str, **request: Any) -> dict[str, Any]:
     """Give the caller the file that Gitea answers with, without holding it in memory."""
-    request |= {"stream": True, "timeout": _FILE_TIMEOUT}
-    with closing(client.request(method, path, **request)) as response:
+    with client.stream(method, path, timeout=_FILE_TIMEOUT, **request) as response:
         return server.save_file(_file_name(method, path, response), response.iter_bytes())
 
 

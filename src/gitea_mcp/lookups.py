@@ -134,7 +134,8 @@ def settings_have_effect(
     if default_branch is None or found["empty"]:
         return
     try:
-        client.get(f"{path}/branches/{segment('default_branch', default_branch)}")
+        branch = client.request("GET", f"{path}/branches/{segment('default_branch', default_branch)}")
+        client.parse(branch, dict)
     except APIError as exc:
         if exc.status != 404:
             raise

@@ -56,7 +56,8 @@ async def workflow_runs_wait(
             return [slim_workflow_run(client.get(f"{base}/actions/runs/{run}"))]
         runs = client.paginate(f"{base}/actions/runs", {"head_sha": head_sha}, "workflow_runs")
         if not runs and empty_since == math.inf:
-            client.get(f"{base}/git/commits/{head_sha}")  # an unknown commit is an error, not a wait
+            # An empty list of runs doesn't tell us whether the commit exists.
+            client.parse(client.request("GET", f"{base}/git/commits/{head_sha}"), dict)
             empty_since = time.monotonic()
         return [slim_workflow_run(found) for found in runs]
 

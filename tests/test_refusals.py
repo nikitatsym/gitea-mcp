@@ -415,6 +415,8 @@ class Gitea:
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         if request.method == "GET" and request.url.path in self.found:
             answer = self.found[request.url.path]
+            if isinstance(answer, str):
+                return httpx2.Response(200, text=answer)
             headers = {"X-Total-Count": str(len(answer))} if isinstance(answer, list) else {}
             return httpx2.Response(200, json=answer, headers=headers)
         if request.method == "GET" and not request.url.path.endswith("/issues"):
@@ -596,3 +598,14 @@ def test_a_setting_that_gitea_would_skip_is_refused(found, edit, why) -> None:
 
     assert error is None if why is None else error.startswith(why)
     assert len(gitea.requests) == (why is None)
+
+
+def test_an_empty_answer_about_the_default_branch_changes_nothing() -> None:
+    gitea = Gitea(**{"/api/v1/repos/me/proj/branches/main": ""})
+
+    error = gitea.call(WRITE, "RepoEdit", **REPO, default_branch="main")
+
+    assert error.endswith(
+        "APIError: API 200 GET /repos/me/proj/branches/main: expected a JSON object, got an empty answer"
+    )
+    assert gitea.requests == []

@@ -1,12 +1,10 @@
 import functools
-import logging
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx2
-from mcp_plinth import APIError, ToolError
+from mcp_plinth import APIClient, APIError
 
 from .config import Settings
 
@@ -14,8 +12,6 @@ PAGE_SIZE = 50
 
 # How many empty pages in a row end a list whose end Gitea does not tell.
 _EMPTY_PAGES = 3
-
-_log = logging.getLogger("gitea_mcp.client")
 
 Params = Mapping[str, Any] | list[tuple[str, Any]]
 
@@ -38,11 +34,11 @@ class Page:
     """False also if the list may have ended, but Gitea does not tell."""
 
 
-class GiteaClient:
+class GiteaClient(APIClient):
     def __init__(self, *, settings: Settings, transport: httpx2.BaseTransport | None = None):
         self.base_url = settings.gitea_url.rstrip("/")
         self.token = settings.gitea_token
-        self._http = httpx2.Client(
+        super().__init__(
             base_url=f"{self.base_url}/api/v1",
             headers={"Authorization": f"token {self.token}"},
             timeout=30.0,
@@ -58,48 +54,15 @@ class GiteaClient:
         """
         if not self.base_url or not self.token:
             raise ValueError("GITEA_URL and GITEA_TOKEN must be set")
-        return self.get("/version")
+        return self.parse(self.request("GET", "/version"), dict)
 
-    def request(
-        self, method: str, path: str, *, stream: bool = False, follow_redirects: bool = False, **kwargs
-    ) -> httpx2.Response:
-        """Send one request; with `stream` the body is left unread and the caller closes the response.
-
-        On a redirect to another server httpx2 leaves the token out.
-        """
-        start = time.perf_counter()
-        try:
-            if stream:
-                asked = self._http.build_request(method, path, **kwargs)
-                r = self._http.send(asked, stream=True, follow_redirects=follow_redirects)
-            else:
-                r = self._http.request(method, path, follow_redirects=follow_redirects, **kwargs)
-        except httpx2.InvalidURL as exc:
-            # __init__ has parsed the address of Gitea, so the fault is in what the caller has passed.
-            raise ToolError(f"nothing was sent, the params do not make a valid URL: {exc}") from exc
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        status = r.status_code
-        if status >= 500:
-            level = logging.ERROR
-        elif status >= 300:
-            level = logging.WARNING
-        else:
-            level = logging.INFO
-        _log.log(level, "%s %s %d %dms", method, path, status, duration_ms)
-        if status >= 400:
-            r.read()
-            # After a redirect it may be another server that refuses, and the query has its signature.
-            refused = str(r.url.copy_with(query=None)) if r.history else path
-            raise APIError(status, method, refused, r.text)
-        if status >= 300:
-            r.close()
-            where = r.headers.get("location")
-            raise APIError(
-                status, method, path,
-                f"nothing was done, Gitea redirects to {where}. A renamed or transferred "
-                "repository, user or organization answers so: use its new name.",
+    def error(self, response: httpx2.Response, body: Any) -> APIError:
+        if response.has_redirect_location:
+            body = (
+                f"nothing was done, Gitea {body}. A renamed or transferred "
+                "repository, user or organization answers so: use its new name."
             )
-        return r
+        return super().error(response, body)
 
     def read_page(
         self,
@@ -117,7 +80,9 @@ class GiteaClient:
         """
         query = httpx2.QueryParams(params)
         r = self.request("GET", path, params=query, **kwargs)
-        answer = r.json()
+        if not r.content:
+            raise self.error(r, "expected a page, got an empty answer")
+        answer = self.parse(r)
         found = (answer[items] if items else answer) or []
         return Page(found, answer, self._is_last(r, answer, query, len(found), before, end))
 
@@ -186,9 +151,6 @@ class GiteaClient:
     def paginate(self, path: str, params: Params | None = None, items: str | None = None) -> list[Any]:
         """The whole list, all its pages."""
         return self.read_all(path, params, items).items
-
-    def get(self, path: str) -> Any:
-        return self.request("GET", path).json()
 
     def get_text(self, path: str) -> str:
         return self.request("GET", path).text
